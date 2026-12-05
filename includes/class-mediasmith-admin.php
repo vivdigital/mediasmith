@@ -1,6 +1,6 @@
 <?php
 /**
- * Admin screens: Tools > MediaSmith, Media Library bulk actions, settings.
+ * Admin screens: Media > MediaSmith (Library, Queue, Undo log, Settings tabs) and Media Library bulk actions.
  *
  * @package MediaSmith
  */
@@ -33,10 +33,10 @@ class MediaSmith_Admin {
 	}
 
 	/**
-	 * Tools menu entry.
+	 * Media menu entry.
 	 */
 	public static function menu() {
-		add_management_page( __( 'MediaSmith', 'mediasmith' ), __( 'MediaSmith', 'mediasmith' ), MediaSmith_Plugin::capability(), self::PAGE, array( __CLASS__, 'render' ) );
+		add_media_page( __( 'MediaSmith', 'mediasmith' ), __( 'MediaSmith', 'mediasmith' ), MediaSmith_Plugin::capability(), self::PAGE, array( __CLASS__, 'render' ) );
 	}
 
 	/**
@@ -57,7 +57,7 @@ class MediaSmith_Admin {
 	 * @return string
 	 */
 	public static function url( array $args = array() ) {
-		return add_query_arg( array_merge( array( 'page' => self::PAGE ), $args ), admin_url( 'tools.php' ) );
+		return add_query_arg( array_merge( array( 'page' => self::PAGE ), $args ), admin_url( 'upload.php' ) );
 	}
 
 	/**
@@ -66,7 +66,7 @@ class MediaSmith_Admin {
 	 * @param string $hook Hook suffix.
 	 */
 	public static function assets( $hook ) {
-		if ( 'tools_page_' . self::PAGE === $hook ) {
+		if ( 'media_page_' . self::PAGE === $hook ) {
 			wp_enqueue_style( 'mediasmith-admin', MEDIASMITH_URL . 'assets/admin.css', array(), MEDIASMITH_VERSION );
 		}
 	}
@@ -148,7 +148,7 @@ class MediaSmith_Admin {
 		}
 		$count = MediaSmith_Queue::enqueue( array_map( 'intval', (array) $ids ), $tasks[ $action ] );
 		/* translators: %d: number of items. */
-		self::flash( sprintf( _n( 'MediaSmith queued %d item. It runs in small background batches.', 'MediaSmith queued %d items. They run in small background batches.', $count, 'mediasmith' ), $count ) . ' <a href="' . esc_url( self::url() ) . '">' . esc_html__( 'View progress', 'mediasmith' ) . '</a>' );
+		self::flash( sprintf( _n( 'MediaSmith queued %d item. It runs in small background batches.', 'MediaSmith queued %d items. They run in small background batches.', $count, 'mediasmith' ), $count ) . ' <a href="' . esc_url( self::url( array( 'tab' => 'queue' ) ) ) . '">' . esc_html__( 'View progress', 'mediasmith' ) . '</a>' );
 		return $redirect;
 	}
 
@@ -258,7 +258,7 @@ class MediaSmith_Admin {
 			self::flash( sprintf( esc_html__( 'Undone: %s', 'mediasmith' ), esc_html( $log->summary ) ) );
 		}
 		$back = isset( $_GET['back'] ) ? sanitize_key( wp_unslash( $_GET['back'] ) ) : 'media';
-		wp_safe_redirect( self::url( array( 'tab' => 'log' === $back ? 'log' : 'media' ) ) );
+		wp_safe_redirect( self::url( array( 'tab' => 'log' === $back ? 'log' : 'library' ) ) );
 		exit;
 	}
 
@@ -279,7 +279,7 @@ class MediaSmith_Admin {
 			/* translators: %d: number of items. */
 			self::flash( sprintf( __( 'Processed %d queued items.', 'mediasmith' ), $n ) );
 		}
-		wp_safe_redirect( self::url() );
+		wp_safe_redirect( self::url( array( 'tab' => 'queue' ) ) );
 		exit;
 	}
 
@@ -385,14 +385,15 @@ class MediaSmith_Admin {
 		if ( ! MediaSmith_Plugin::current_user_can() ) {
 			return;
 		}
-		$tab  = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'media'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$tab  = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'library'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$tabs = array(
-			'media'    => __( 'Media', 'mediasmith' ),
+			'library'  => __( 'Library', 'mediasmith' ),
+			'queue'    => __( 'Queue', 'mediasmith' ),
 			'log'      => __( 'Undo log', 'mediasmith' ),
 			'settings' => __( 'Settings', 'mediasmith' ),
 		);
 		if ( ! isset( $tabs[ $tab ] ) ) {
-			$tab = 'media';
+			$tab = 'library';
 		}
 		echo '<div class="wrap mediasmith">';
 		echo '<h1>' . esc_html__( 'MediaSmith', 'mediasmith' ) . '</h1>';
@@ -407,8 +408,10 @@ class MediaSmith_Admin {
 
 	/**
 	 * Status line about AI availability.
+	 *
+	 * @param bool $controls Show the run/clear buttons.
 	 */
-	private static function render_status() {
+	private static function render_status( $controls = true ) {
 		$items  = count( MediaSmith_Queue::items() );
 		$status = MediaSmith_Queue::status();
 		echo '<div class="mediasmith-status">';
@@ -439,7 +442,7 @@ class MediaSmith_Admin {
 			/* translators: %s: error message. */
 			echo '<p class="description">' . esc_html( sprintf( __( 'Last error: %s', 'mediasmith' ), $status['last_error'] ) ) . '</p>';
 		}
-		if ( $items ) {
+		if ( $items && $controls ) {
 			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="mediasmith-inline">';
 			wp_nonce_field( 'mediasmith_queue' );
 			echo '<input type="hidden" name="action" value="mediasmith_queue" />';
@@ -451,9 +454,9 @@ class MediaSmith_Admin {
 	}
 
 	/**
-	 * Media tab.
+	 * Library tab.
 	 */
-	private static function render_media() {
+	private static function render_library() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended
 		$filter = isset( $_GET['filter'] ) ? sanitize_key( wp_unslash( $_GET['filter'] ) ) : 'all';
 		$paged  = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
@@ -468,7 +471,7 @@ class MediaSmith_Admin {
 			$filter = 'all';
 		}
 
-		self::render_status();
+		self::render_status( false );
 
 		echo '<ul class="subsubsub">';
 		$links = array();
@@ -628,6 +631,37 @@ class MediaSmith_Admin {
 	}
 
 	/**
+	 * Queue tab.
+	 */
+	private static function render_queue() {
+		self::render_status( true );
+		$items = MediaSmith_Queue::items();
+		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
+		echo '<th class="column-type">' . esc_html__( 'ID', 'mediasmith' ) . '</th><th>' . esc_html__( 'File', 'mediasmith' ) . '</th><th>' . esc_html__( 'Tasks', 'mediasmith' ) . '</th>';
+		echo '</tr></thead><tbody>';
+		if ( empty( $items ) ) {
+			echo '<tr><td colspan="3">' . esc_html__( 'The queue is empty.', 'mediasmith' ) . '</td></tr>';
+		}
+		foreach ( array_slice( $items, 0, 50 ) as $item ) {
+			$file = (string) get_post_meta( (int) $item['id'], '_wp_attached_file', true );
+			echo '<tr><td>' . (int) $item['id'] . '</td><td><code>' . esc_html( basename( $file ) ) . '</code></td><td>' . esc_html( implode( ', ', (array) $item['tasks'] ) ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+		if ( count( $items ) > 50 ) {
+			/* translators: %d: number of additional queued items. */
+			echo '<p class="description">' . esc_html( sprintf( __( '...and %d more.', 'mediasmith' ), count( $items ) - 50 ) ) . '</p>';
+		}
+		echo '<p class="description">' . esc_html(
+			sprintf(
+				/* translators: 1: batch size, 2: delay in seconds. */
+				__( 'Batches of %1$d with %2$d seconds between them. Change this under Settings.', 'mediasmith' ),
+				(int) MediaSmith_Settings::get( 'batch_size' ),
+				(int) MediaSmith_Settings::get( 'batch_delay' )
+			)
+		) . '</p>';
+	}
+
+	/**
 	 * Undo log tab.
 	 */
 	private static function render_log() {
@@ -720,6 +754,10 @@ class MediaSmith_Admin {
 		self::text_row( __( 'File name pattern', 'mediasmith' ), 'privacy_name', $s['privacy_name'], __( 'Tokens: {site}, {parent} (slug of the attached page), {n} (view number), {id}.', 'mediasmith' ) );
 		self::text_row( __( 'Alt text template', 'mediasmith' ), 'privacy_alt', $s['privacy_alt'], __( 'Token: {n}. Never include names.', 'mediasmith' ) );
 		echo '</table>';
+
+		echo '<h2>' . esc_html__( 'Uninstall', 'mediasmith' ) . '</h2><table class="form-table" role="presentation"><tr><th scope="row">' . esc_html__( 'Data', 'mediasmith' ) . '</th><td>';
+		self::checkbox( 'delete_on_uninstall', $s['delete_on_uninstall'], __( 'Delete all MediaSmith data on uninstall (settings, API key, undo log and redirects)', 'mediasmith' ) );
+		echo '<p class="description">' . esc_html__( 'Off by default, so redirects from old file URLs keep working if you delete the plugin. Renamed files are never changed.', 'mediasmith' ) . '</p></td></tr></table>';
 
 		echo '<h2>' . esc_html__( 'Background processing', 'mediasmith' ) . '</h2><table class="form-table" role="presentation">';
 		self::text_row( __( 'Batch size', 'mediasmith' ), 'batch_size', $s['batch_size'], __( 'Images per batch (1 to 25). Keep it small on shared hosting.', 'mediasmith' ), 'number' );

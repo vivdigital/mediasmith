@@ -22,20 +22,21 @@ class MediaSmith_Settings {
 	 */
 	public static function defaults() {
 		return array(
-			'model'              => 'grok-4.7',
-			'privacy_mode'       => 0,
-			'privacy_name'       => '{site}-{parent}-view-{n}',
-			'privacy_alt'        => 'Patient result, view {n}',
-			'auto_alt_on_upload' => 0,
-			'rename_on_upload'   => 0,
-			'generate_title'     => 1,
-			'generate_caption'   => 0,
-			'generate_desc'      => 0,
-			'overwrite'          => 0,
-			'batch_size'         => 3,
-			'batch_delay'        => 60,
-			'max_slug_length'    => 60,
-			'site_context'       => '',
+			'model'               => 'grok-4.7',
+			'privacy_mode'        => 0,
+			'privacy_name'        => '{site}-{parent}-view-{n}',
+			'privacy_alt'         => 'Patient result, view {n}',
+			'auto_alt_on_upload'  => 0,
+			'rename_on_upload'    => 0,
+			'generate_title'      => 1,
+			'generate_caption'    => 0,
+			'generate_desc'       => 0,
+			'overwrite'           => 0,
+			'batch_size'          => 3,
+			'batch_delay'         => 60,
+			'max_slug_length'     => 60,
+			'site_context'        => '',
+			'delete_on_uninstall' => 0,
 		);
 	}
 
@@ -85,7 +86,7 @@ class MediaSmith_Settings {
 		$input = is_array( $input ) ? $input : array();
 		$out   = self::defaults();
 
-		foreach ( array( 'privacy_mode', 'auto_alt_on_upload', 'rename_on_upload', 'generate_title', 'generate_caption', 'generate_desc', 'overwrite' ) as $flag ) {
+		foreach ( array( 'privacy_mode', 'auto_alt_on_upload', 'rename_on_upload', 'generate_title', 'generate_caption', 'generate_desc', 'overwrite', 'delete_on_uninstall' ) as $flag ) {
 			$out[ $flag ] = empty( $input[ $flag ] ) ? 0 : 1;
 		}
 

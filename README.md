@@ -6,7 +6,7 @@ MediaSmith looks at each image with a vision model from xAI's Grok API and write
 
 Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, released under the MIT license.
 
-![Messy filenames with a dry-run preview](docs/screenshots/01-media-messy-dry-run.png)
+![Media > MediaSmith: messy filenames with a dry-run preview](docs/screenshots/01-library-messy-dry-run.png)
 
 ## Features
 
@@ -26,7 +26,7 @@ Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, rele
 - If a rename was made from a camera-style title, that title is replaced too, so an old filename can't linger in the title.
 
 ### Bulk work that is gentle on shared hosting
-- A Media Library bulk action (list view) and a **Tools > MediaSmith** screen with filters for *Missing alt text*, *Messy filenames* and *Excluded*.
+- A Media Library bulk action (list view) and a **Media > MediaSmith** screen (tabs: Library, Queue, Undo log, Settings) with filters for *Missing alt text*, *Messy filenames* and *Excluded*.
 - Up to 10 selected rows run right away. Bigger jobs go to a background queue, which uses **Action Scheduler** when it is available (WooCommerce, Rank Math and others bundle it) and **WP-Cron** otherwise. Batches are small (3 by default) with a configurable delay between them (60 seconds by default).
 - WP-CLI commands (see below).
 
@@ -41,7 +41,7 @@ For medical, legal and other sites where photos may show patients or clients:
 - Renames use a generic pattern, `{site}-{parent}-view-{n}` by default. Alt text uses a template, `Patient result, view {n}` by default.
 - Single images can be excluded from all MediaSmith processing with a checkbox on the media edit screen and in the media modal.
 
-![Privacy mode](docs/screenshots/05-privacy-mode.png)
+![Privacy mode](docs/screenshots/06-privacy-mode.png)
 
 ## Requirements
 - WordPress 6.0 or later, PHP 7.4 or later.
@@ -50,19 +50,19 @@ For medical, legal and other sites where photos may show patients or clients:
 
 ## Setup
 1. Download or clone this repository into `wp-content/plugins/mediasmith` and activate **MediaSmith**.
-2. Go to **Tools > MediaSmith > Settings** and paste your xAI API key. You can also keep it out of the database:
+2. Go to **Media > MediaSmith > Settings** and paste your xAI API key. You can also keep it out of the database:
    ```php
    // wp-config.php
    define( 'MEDIASMITH_XAI_KEY', 'xai-...' );
    ```
    An environment variable named `MEDIASMITH_XAI_KEY` works too. The key is never displayed after saving and is never written to logs.
 3. Optionally set the model (default `grok-4.7`, which accepts image input) and a one-line description of the business.
-4. Open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
+4. On the **Library** tab, open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
 5. Every change appears in the **Undo log**.
 
 Take a full backup before the first bulk run on a live site.
 
-![Settings](docs/screenshots/04-settings.png)
+![Settings](docs/screenshots/05-settings.png)
 
 ## WP-CLI
 
@@ -84,8 +84,8 @@ wp mediasmith queue [status|process|clear]
 
 | | |
 |---|---|
-| ![After rename](docs/screenshots/02-media-after-rename.png) | ![Undo log](docs/screenshots/03-undo-log.png) |
-| ![Exclude a single image](docs/screenshots/06-exclude-field.png) | ![Dry run](docs/screenshots/01-media-messy-dry-run.png) |
+| ![After rename](docs/screenshots/02-library-after-rename.png) | ![Queue](docs/screenshots/03-queue.png) |
+| ![Undo log](docs/screenshots/04-undo-log.png) | ![Exclude a single image](docs/screenshots/07-exclude-field.png) |
 
 ## Developers
 - Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted` and `mediasmith_references_updated`.
@@ -94,7 +94,7 @@ wp mediasmith queue [status|process|clear]
 - For coding standards, run `composer install && composer lint` (WordPress Coding Standards plus PHPCompatibility for 7.4 and later).
 
 ## Uninstall
-Deleting the plugin removes its settings, the stored API key, the queue and its two tables (undo log and redirects). Renamed files and the metadata that was already written stay in place. If you still need the old URLs to redirect, keep the plugin active.
+By default, deleting the plugin removes nothing: the undo log, redirect table and settings stay in the database. (Redirects are served by the plugin, so old URLs only redirect while it is active.) To wipe everything, turn on **Delete all MediaSmith data on uninstall** under Settings before deleting. That removes the settings, stored API key, queue, undo log and redirects. Renamed files and metadata already written always stay in place.
 
 ## License
 MIT. Copyright (c) 2026 VIV Digital. See [LICENSE](LICENSE).
