@@ -70,8 +70,8 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 		return (array) apply_filters(
 			'mediasmith_models',
 			array(
+				'grok-4.3' => __( 'grok-4.3 (default, about $0.001 per image)', 'mediasmith' ),
 				'grok-4.7' => __( 'grok-4.7 (most capable, about $0.004 per image)', 'mediasmith' ),
-				'grok-4.3' => __( 'grok-4.3 (cheaper, about $0.001 per image)', 'mediasmith' ),
 			)
 		);
 	}

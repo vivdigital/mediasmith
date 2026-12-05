@@ -247,6 +247,19 @@ MediaSmith_Settings::sanitize( array( 'model' => 'grok-4.7' ) );
 MediaSmith_Settings::grant_consent( 1 );
 MediaSmith_Settings::sanitize( array( 'model' => 'grok-4.7' ) );
 $check( (bool) get_option( 'mediasmith_consent' ), 'other settings saves keep consent' );
+$check( 'grok-4.3' === MediaSmith_Settings::defaults()['model'], 'default model is grok-4.3' );
+$saved_settings = get_option( MediaSmith_Settings::OPTION );
+delete_option( MediaSmith_Settings::OPTION );
+$check( 'grok-4.3' === MediaSmith_Settings::get( 'model' ), 'fresh install uses grok-4.3' );
+update_option( MediaSmith_Settings::OPTION, array( 'site_context' => 'Acme' ), false );
+$check( 'grok-4.3' === MediaSmith_Settings::get( 'model' ), 'saved settings without a model key use the new default' );
+update_option( MediaSmith_Settings::OPTION, array( 'model' => 'grok-4.7', 'site_context' => 'Acme' ), false );
+$check( 'grok-4.7' === MediaSmith_Settings::get( 'model' ), 'explicitly saved model is left untouched' );
+if ( $saved_settings ) {
+	update_option( MediaSmith_Settings::OPTION, $saved_settings, false );
+} else {
+	delete_option( MediaSmith_Settings::OPTION );
+}
 if ( $saved_consent ) {
 	update_option( 'mediasmith_consent', $saved_consent, false );
 } else {

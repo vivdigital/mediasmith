@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-05T19:48:51+00:00\n"
+"POT-Creation-Date: 2026-12-05T20:11:32+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: mediasmith\n"
@@ -981,11 +981,11 @@ msgid "Exclude this image (no AI, no rename)"
 msgstr ""
 
 #: includes/class-mediasmith-provider-xai.php:73
-msgid "grok-4.7 (most capable, about $0.004 per image)"
+msgid "grok-4.3 (default, about $0.001 per image)"
 msgstr ""
 
 #: includes/class-mediasmith-provider-xai.php:74
-msgid "grok-4.3 (cheaper, about $0.001 per image)"
+msgid "grok-4.7 (most capable, about $0.004 per image)"
 msgstr ""
 
 #: includes/class-mediasmith-provider-xai.php:145

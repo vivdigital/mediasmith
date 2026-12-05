@@ -89,7 +89,7 @@ No. The instructions sent with every image tell the model to describe objects an
 
 = What does it cost? =
 
-You pay xAI directly for API usage. Images are sent as a small 768-pixel copy with low detail. On real photos that came to about $0.0036 per image with grok-4.7 and about $0.0009 per image with grok-4.3 (December 2026 prices). The Usage tab shows your real token counts and cost.
+You pay xAI directly for API usage. Images are sent as a small 768-pixel copy with low detail. The default model is grok-4.3, which came to about $0.0009 per image on real photos. grok-4.7 is available as a more capable option at about $0.0036 per image (December 2026 prices). The Usage tab shows your real token counts and cost.
 
 = What happens when I delete the plugin? =
 
@@ -112,4 +112,4 @@ By default the redirects and undo log are kept, so old URLs keep redirecting if 
 == Changelog ==
 
 = 0.1.0 =
-* First release.
+* First release. Default model is grok-4.3 (about $0.0009 per image); grok-4.7 remains available.

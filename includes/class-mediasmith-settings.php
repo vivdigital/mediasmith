@@ -23,7 +23,7 @@ class MediaSmith_Settings {
 	 */
 	public static function defaults() {
 		return array(
-			'model'               => 'grok-4.7',
+			'model'               => 'grok-4.3',
 			'privacy_mode'        => 0,
 			'privacy_name'        => '{site}-{parent}-view-{n}',
 			'privacy_alt'         => 'Patient result, view {n}',

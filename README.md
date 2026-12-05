@@ -37,8 +37,8 @@ Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, rele
 - **Rate limits**: API calls retry with exponential backoff on 429, 5xx and timeouts, honouring `Retry-After` (capped at 30 seconds). A rate-limited queue keeps its items and pauses instead of failing them.
 
 ### Cost and quality
-- Images are sent as a **768-pixel copy with low detail** by default (both adjustable). Measured on real photos: **about $0.0036 per image on grok-4.7** and **about $0.0009 per image on grok-4.3** (Dec 2026 prices, 178 image tokens per photo).
-- A **Model** dropdown (grok-4.7 or the cheaper grok-4.3, both vision-capable) and a **Reasoning** setting that defaults to the lowest effort each model allows (reasoning tokens are billed as output).
+- Images are sent as a **768-pixel copy with low detail** by default (both adjustable). Measured on real photos: **about $0.0009 per image on the default grok-4.3**, or **about $0.0036 per image on grok-4.7** (Dec 2026 prices, 178 image tokens per photo).
+- A **Model** dropdown (default grok-4.3, or the more capable grok-4.7; both vision-capable) and a **Reasoning** setting that defaults to the lowest effort each model allows (reasoning tokens are billed as output).
 - A **Usage** tab with real token counts and cost from the `usage` data xAI returns with every call: images described, cost per image, totals per model and the last 50 calls.
 - Structured output (`response_format: json_schema`), with an automatic fallback to plain JSON if a model rejects it.
 - Alt text in the **site language**, with the page's **Rank Math or Yoast focus keyword** and the parent page title as context.
@@ -83,7 +83,7 @@ When it is on, MediaSmith sends a **downscaled copy** of each image you process 
    ```
    An environment variable named `MEDIASMITH_XAI_KEY` works too. The key is never displayed after saving and is never written to logs.
 3. Tick **Send images to xAI** to allow API calls. Nothing is sent before this.
-4. Optionally pick the model (default `grok-4.7`; `grok-4.3` costs about a quarter as much) and add a one-line description of the business.
+4. Optionally pick the model (default `grok-4.3`, about $0.0009 per image; `grok-4.7` is more capable and costs about $0.0036) and add a one-line description of the business.
 5. On the **Library** tab, open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
 6. Every change appears in the **Undo log**. Undo buttons send a POST request with a nonce.
 
