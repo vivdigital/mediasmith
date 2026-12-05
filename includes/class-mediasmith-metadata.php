@@ -12,6 +12,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class MediaSmith_Metadata {
 
+
 	/**
 	 * Hooks.
 	 */
@@ -25,8 +26,8 @@ class MediaSmith_Metadata {
 	/**
 	 * Queue new uploads when the upload options are on. Both are off by default.
 	 *
-	 * @param array $metadata      Metadata.
-	 * @param int   $attachment_id Attachment.
+	 * @param  array $metadata      Metadata.
+	 * @param  int   $attachment_id Attachment.
 	 * @return array
 	 */
 	public static function on_upload( $metadata, $attachment_id ) {
@@ -48,7 +49,7 @@ class MediaSmith_Metadata {
 	/**
 	 * Whether an attachment title is just the filename WordPress copied in.
 	 *
-	 * @param int $attachment_id Attachment.
+	 * @param  int $attachment_id Attachment.
 	 * @return bool
 	 */
 	public static function title_is_filename( $attachment_id ) {
@@ -56,22 +57,49 @@ class MediaSmith_Metadata {
 		if ( '' === trim( $title ) ) {
 			return true;
 		}
-		$stem = pathinfo( (string) get_post_meta( $attachment_id, '_wp_attached_file', true ), PATHINFO_FILENAME );
-		$norm = static function ( $s ) {
-			return preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $s ) );
-		};
-		if ( $norm( $title ) === $norm( preg_replace( '/-(scaled|rotated)$/', '', $stem ) ) ) {
+		$file = (string) get_post_meta( $attachment_id, '_wp_attached_file', true );
+		if ( self::title_equals_filename( $title, $file ) ) {
 			return true;
 		}
 		return (bool) array_intersect( array( 'camera', 'uuid', 'digits' ), MediaSmith_Filename::problems( strtolower( $title ) . '.jpg' ) );
 	}
 
 	/**
+	 * Whether a title is just the filename, with or without its extension.
+	 * Hyphens and underscores are treated as the same, and letter case is ignored.
+	 *
+	 * @param  string $title Title.
+	 * @param  string $file  Path or basename (with or without extension).
+	 * @return bool
+	 */
+	public static function title_equals_filename( $title, $file ) {
+		$base       = basename( (string) $file );
+		$stem       = preg_replace( '/-(scaled|rotated)$/', '', pathinfo( $base, PATHINFO_FILENAME ) );
+		$ext        = pathinfo( $base, PATHINFO_EXTENSION );
+		$norm       = static function ( $value ) {
+			$value = strtolower( (string) $value );
+			$value = str_replace( array( '-', '_' ), '', $value );
+			return preg_replace( '/[^a-z0-9]/', '', $value );
+		};
+		$candidates = array( $stem, $base );
+		if ( '' !== $ext ) {
+			$candidates[] = $stem . '.' . $ext;
+		}
+		$nt = $norm( $title );
+		foreach ( $candidates as $candidate ) {
+			if ( $nt === $norm( $candidate ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Generate and apply image metadata.
 	 *
-	 * @param int       $attachment_id Attachment.
-	 * @param bool|null $overwrite     Overwrite existing values (null = setting).
-	 * @param bool      $dry_run       Only return what would change.
+	 * @param  int       $attachment_id Attachment.
+	 * @param  bool|null $overwrite     Overwrite existing values (null = setting).
+	 * @param  bool      $dry_run       Only return what would change.
 	 * @return array|WP_Error Changes: field => [old, new].
 	 */
 	public static function apply_alt( $attachment_id, $overwrite = null, $dry_run = false ) {
@@ -170,9 +198,9 @@ class MediaSmith_Metadata {
 	/**
 	 * Generate and save a meta description for a post or page.
 	 *
-	 * @param int       $post_id   Post.
-	 * @param bool|null $overwrite Overwrite existing (null = setting).
-	 * @param bool      $dry_run   Only return the text.
+	 * @param  int       $post_id   Post.
+	 * @param  bool|null $overwrite Overwrite existing (null = setting).
+	 * @param  bool      $dry_run   Only return the text.
 	 * @return array|WP_Error [old, new] or empty array when skipped.
 	 */
 	public static function apply_meta_description( $post_id, $overwrite = null, $dry_run = false ) {
@@ -210,7 +238,7 @@ class MediaSmith_Metadata {
 	/**
 	 * Undo an alt or meta change.
 	 *
-	 * @param int $log_id Log.
+	 * @param  int $log_id Log.
 	 * @return true|WP_Error
 	 */
 	public static function revert( $log_id ) {
@@ -267,8 +295,8 @@ class MediaSmith_Metadata {
 	/**
 	 * Per-image exclude checkbox in the media modal and edit screen.
 	 *
-	 * @param array   $fields Fields.
-	 * @param WP_Post $post   Attachment.
+	 * @param  array   $fields Fields.
+	 * @param  WP_Post $post   Attachment.
 	 * @return array
 	 */
 	public static function exclude_field( $fields, $post ) {
@@ -281,8 +309,8 @@ class MediaSmith_Metadata {
 			'label' => __( 'MediaSmith', 'mediasmith' ),
 			'input' => 'html',
 			'html'  => '<input type="hidden" name="' . esc_attr( $name ) . '" value="0" />'
-				. '<label><input type="checkbox" name="' . esc_attr( $name ) . '" value="1"' . checked( $checked, true, false ) . ' /> '
-				. esc_html__( 'Exclude this image (no AI, no rename)', 'mediasmith' ) . '</label>',
+			. '<label><input type="checkbox" name="' . esc_attr( $name ) . '" value="1"' . checked( $checked, true, false ) . ' /> '
+			. esc_html__( 'Exclude this image (no AI, no rename)', 'mediasmith' ) . '</label>',
 		);
 		return $fields;
 	}
@@ -290,8 +318,8 @@ class MediaSmith_Metadata {
 	/**
 	 * Save the exclude checkbox.
 	 *
-	 * @param array $post       Post data.
-	 * @param array $attachment Attachment fields.
+	 * @param  array $post       Post data.
+	 * @param  array $attachment Attachment fields.
 	 * @return array
 	 */
 	public static function save_exclude_field( $post, $attachment ) {

@@ -288,10 +288,7 @@ class MediaSmith_Renamer {
 		// A title WordPress copied from the old filename goes too (it may hold a name).
 		$old_title = (string) get_post_field( 'post_title', $attachment_id );
 		$new_title = null;
-		$norm      = static function ( $v ) {
-			return preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $v ) );
-		};
-		if ( $norm( $old_title ) === $norm( self::old_stem( $info ) ) || $norm( $old_title ) === $norm( pathinfo( $info['original'], PATHINFO_FILENAME ) ) ) {
+		if ( MediaSmith_Metadata::title_equals_filename( $old_title, $info['original'] ) || MediaSmith_Metadata::title_equals_filename( $old_title, $info['main'] ) ) {
 			if ( $plan['privacy'] ) {
 				$new_title = strtr( (string) MediaSmith_Settings::get( 'privacy_alt' ), array( '{n}' => (string) MediaSmith_Filename::view_number( $attachment_id ) ) );
 			} elseif ( is_array( $suggestion ) && ! empty( $suggestion['title'] ) ) {

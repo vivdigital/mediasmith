@@ -77,6 +77,27 @@ $c    = get_post_field( 'post_content', $post );
 $check( ! is_wp_error( $res2 ) && false === strpos( $c, 'Smoke Shot' ) && false === strpos( $c, 'Smoke%20Shot' ), 'space and %20 references updated' );
 $check( 'Smoke Shot' !== substr( get_the_title( $sid ), 0, 10 ), 'filename-derived title replaced' );
 
+
+// Titles that equal the filename including the extension (and with -/_ differences) are filename-style.
+$unique    = 'el-shot-' . wp_rand( 10000, 99999 ) . '_2025-10-08.png';
+$tmp       = wp_tempnam( 'ext.png' );
+$png       = imagecreatetruecolor( 400, 300 );
+imagefill( $png, 0, 0, imagecolorallocate( $png, 20, 140, 40 ) );
+imagepng( $png, $tmp );
+imagedestroy( $png );
+$eid       = media_handle_sideload( array( 'name' => $unique, 'tmp_name' => $tmp ), $parent );
+$check( ! is_wp_error( $eid ), 'sideload png for title test' );
+$file      = (string) get_post_meta( $eid, '_wp_attached_file', true );
+$base      = basename( $file );
+wp_update_post( array( 'ID' => $eid, 'post_title' => $base ) );
+clean_post_cache( $eid );
+$check( MediaSmith_Metadata::title_is_filename( $eid ), 'title with extension counts as filename' );
+$check( MediaSmith_Metadata::title_equals_filename( str_replace( array( '-', '_' ), ' ', pathinfo( $base, PATHINFO_FILENAME ) ), $file ), 'hyphen/underscore/space normalisation' );
+$check( ! MediaSmith_Metadata::title_equals_filename( 'Autumn Hills Beneath Mountain Peaks', 'placeholder-1.jpg' ), 'real titles are not filenames' );
+$alt = MediaSmith_Metadata::apply_alt( $eid );
+$check( ! is_wp_error( $alt ) && isset( $alt['title'] ) && $base !== get_the_title( $eid ), 'title with extension replaced: ' . get_the_title( $eid ) );
+
+
 $alt = MediaSmith_Metadata::apply_alt( $id );
 $val = get_post_meta( $id, '_wp_attachment_image_alt', true );
 $check( '' !== $val && strlen( $val ) < 125 && 0 !== stripos( $val, 'image of' ), 'alt text written: ' . $val );
