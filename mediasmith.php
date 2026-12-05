@@ -36,6 +36,8 @@ require_once MEDIASMITH_DIR . 'includes/class-mediasmith-renamer.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-metadata.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-redirects.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-queue.php';
+require_once MEDIASMITH_DIR . 'includes/class-mediasmith-purge.php';
+require_once MEDIASMITH_DIR . 'includes/class-mediasmith-rest.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-admin.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-plugin.php';
 

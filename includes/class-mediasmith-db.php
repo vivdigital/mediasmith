@@ -12,7 +12,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class MediaSmith_DB {
 
-	const DB_VERSION = '2';
+	const DB_VERSION = '3';
 
 	/**
 	 * Log table name.
@@ -77,6 +77,7 @@ class MediaSmith_DB {
 			KEY log_id (log_id)
 			) {$charset};"
 		);
+		MediaSmith_Plugin::add_caps();
 		update_option( 'mediasmith_db_version', self::DB_VERSION, false );
 	}
 

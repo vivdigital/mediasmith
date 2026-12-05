@@ -31,6 +31,16 @@ Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, rele
 - A Media Library bulk action (list view) and a **Media > MediaSmith** screen (tabs: Library, Queue, Undo log, Settings) with filters for *Missing alt text*, *Messy filenames* and *Excluded*.
 - Up to 10 selected rows run right away. Bigger jobs go to a background queue, which uses **Action Scheduler** when it is available (WooCommerce, Rank Math and others bundle it) and **WP-Cron** otherwise. Batches are small (3 by default) with a configurable delay between them (60 seconds by default).
 - WP-CLI commands (see below).
+- **Inline actions**: *Generate alt text*, *SEO rename* and *Exclude* buttons on the attachment edit screen, in the Media modal (grid view and editor), and as row actions in the list view. They run instantly through the REST API (`mediasmith/v1`).
+- **Live queue progress**: the Queue tab refreshes every 5 seconds with the current file, the next batch time and a warning when WP-Cron looks stalled.
+- **Roles**: a `mediasmith_generate` capability (Administrators and Editors by default) allows alt text and previews. Renames, meta descriptions, the undo log and settings stay with `manage_options`.
+- **Rate limits**: API calls retry with exponential backoff on 429, 5xx and timeouts, honouring `Retry-After` (capped at 30 seconds). A rate-limited queue keeps its items and pauses instead of failing them.
+
+### Cache purge
+After every rename and undo, MediaSmith purges the old and new file URLs and every page whose content changed:
+- **LiteSpeed Cache** through its `litespeed_purge_url` and `litespeed_purge_post` hooks, when the plugin is active.
+- **Cloudflare** purge-by-URL (optional): add the zone ID and an API token with only the *Zone > Cache Purge* permission for that zone. The token is stored in a separate, non-autoloaded option and never shown again (or define `MEDIASMITH_CF_TOKEN`).
+- Anything else can hook `do_action( 'mediasmith_purge_urls', $urls, $post_ids )`.
 
 ### On upload (both off by default)
 - Auto alt text for new uploads.
@@ -99,7 +109,7 @@ wp mediasmith consent [status|grant|revoke]  # consent to send images to xAI
 | ![Undo log](docs/screenshots/04-undo-log.png) | ![Exclude a single image](docs/screenshots/07-exclude-field.png) |
 
 ## Developers
-- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints) and `mediasmith_analysis_image` (the stripped copy about to be sent).
+- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_generate_capability` (default `mediasmith_generate`), `mediasmith_generate_roles`, `mediasmith_retry_attempts`, `mediasmith_retry_delay`, `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints), `mediasmith_purge_urls` and `mediasmith_analysis_image` (the stripped copy about to be sent).
 - An offline mock provider is used for tests: `define( 'MEDIASMITH_PROVIDER', 'mock' );`.
 - To run the end-to-end smoke test on a **throwaway** site, use `wp eval-file wp-content/plugins/mediasmith/tests/smoke-test.php`.
 - To build a WordPress.org-ready zip (no tests, docs or dev files), run `bin/build-zip.sh` (output in `dist/`).

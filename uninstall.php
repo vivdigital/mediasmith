@@ -16,7 +16,7 @@ if ( empty( $mediasmith_settings['delete_on_uninstall'] ) ) {
 }
 
 global $wpdb;
-foreach ( array( 'mediasmith_settings', 'mediasmith_xai_key', 'mediasmith_queue', 'mediasmith_queue_status', 'mediasmith_db_version', 'mediasmith_consent', 'mediasmith_cf_token', 'mediasmith_usage' ) as $mediasmith_option ) {
+foreach ( array( 'mediasmith_settings', 'mediasmith_xai_key', 'mediasmith_queue', 'mediasmith_queue_status', 'mediasmith_db_version', 'mediasmith_consent', 'mediasmith_cf_token', 'mediasmith_usage', 'mediasmith_purge_status', 'mediasmith_queue_current' ) as $mediasmith_option ) {
 	delete_option( $mediasmith_option );
 }
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}mediasmith_log" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
@@ -25,3 +25,9 @@ delete_post_meta_by_key( '_mediasmith_suggestion' );
 delete_post_meta_by_key( '_mediasmith_last_error' );
 delete_post_meta_by_key( '_mediasmith_exclude' );
 delete_post_meta_by_key( '_mediasmith_usage' );
+foreach ( array( 'administrator', 'editor' ) as $mediasmith_role_name ) {
+	$mediasmith_role = get_role( $mediasmith_role_name );
+	if ( $mediasmith_role ) {
+		$mediasmith_role->remove_cap( 'mediasmith_generate' );
+	}
+}

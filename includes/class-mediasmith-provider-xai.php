@@ -182,26 +182,48 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 		if ( ! MediaSmith_Settings::has_consent() ) {
 			return new WP_Error( 'mediasmith_consent', __( 'Nothing was sent: turn on "Send images to xAI" under Media > MediaSmith > Settings first.', 'mediasmith' ) );
 		}
-		$response = wp_remote_post(
-			self::ENDPOINT,
-			array(
-				'timeout' => 60,
-				'headers' => array(
-					'Authorization' => 'Bearer ' . $this->key,
-					'Content-Type'  => 'application/json',
-				),
-				'body'    => wp_json_encode( $body ),
-			)
-		);
-		if ( is_wp_error( $response ) ) {
-			return new WP_Error( 'mediasmith_http', $response->get_error_message() );
+		$attempts = max( 1, (int) apply_filters( 'mediasmith_retry_attempts', 3 ) );
+		for ( $attempt = 1; $attempt <= $attempts; $attempt++ ) {
+			$response    = wp_remote_post(
+				self::ENDPOINT,
+				array(
+					'timeout' => 60,
+					'headers' => array(
+						'Authorization' => 'Bearer ' . $this->key,
+						'Content-Type'  => 'application/json',
+					),
+					'body'    => wp_json_encode( $body ),
+				)
+			);
+			$code        = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
+			$retryable   = is_wp_error( $response ) || 429 === $code || $code >= 500;
+			$retry_after = is_wp_error( $response ) ? 0 : self::retry_after( wp_remote_retrieve_header( $response, 'retry-after' ) );
+			if ( ! $retryable ) {
+				break;
+			}
+			if ( $attempt < $attempts ) {
+				// Exponential backoff (1s, 2s, 4s...) or the server's Retry-After, capped at 30 seconds.
+				$delay = $retry_after ? min( 30, $retry_after ) : min( 30, (int) pow( 2, $attempt - 1 ) );
+				$delay = (int) apply_filters( 'mediasmith_retry_delay', $delay, $attempt, $retry_after, $code );
+				if ( $delay > 0 ) {
+					sleep( $delay );
+				}
+			}
 		}
-		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( is_wp_error( $response ) ) {
+			return new WP_Error( 'mediasmith_api_unavailable', $response->get_error_message(), array( 'retry_after' => 60 ) );
+		}
 		$data = json_decode( wp_remote_retrieve_body( $response ), true );
 		if ( 200 !== $code ) {
 			$msg = isset( $data['error']['message'] ) ? $data['error']['message'] : ( isset( $data['error'] ) && is_string( $data['error'] ) ? $data['error'] : '' );
+			$err = 'mediasmith_api';
+			if ( 429 === $code ) {
+				$err = 'mediasmith_rate_limited';
+			} elseif ( $code >= 500 ) {
+				$err = 'mediasmith_api_unavailable';
+			}
 			/* translators: 1: HTTP status code, 2: error message from the API. */
-			return new WP_Error( 'mediasmith_api', sprintf( __( 'xAI API error %1$d: %2$s', 'mediasmith' ), $code, wp_strip_all_tags( (string) $msg ) ) );
+			return new WP_Error( $err, sprintf( __( 'xAI API error %1$d: %2$s', 'mediasmith' ), $code, wp_strip_all_tags( (string) $msg ) ), array( 'retry_after' => $retry_after ) );
 		}
 		if ( empty( $data['choices'][0]['message']['content'] ) ) {
 			return new WP_Error( 'mediasmith_bad_response', __( 'The AI returned an empty response.', 'mediasmith' ) );
@@ -211,6 +233,24 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 			$content = implode( ' ', wp_list_pluck( $content, 'text' ) );
 		}
 		return trim( (string) $content );
+	}
+
+	/**
+	 * Parse a Retry-After header (seconds or an HTTP date).
+	 *
+	 * @param string|array $value Header value.
+	 * @return int Seconds.
+	 */
+	public static function retry_after( $value ) {
+		$value = is_array( $value ) ? (string) reset( $value ) : trim( (string) $value );
+		if ( '' === $value ) {
+			return 0;
+		}
+		if ( is_numeric( $value ) ) {
+			return max( 0, (int) $value );
+		}
+		$ts = strtotime( $value );
+		return $ts ? max( 0, $ts - time() ) : 0;
 	}
 
 	/**

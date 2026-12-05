@@ -16,6 +16,14 @@ class MediaSmith_Queue {
 	const OPTION = 'mediasmith_queue';
 	const STATUS = 'mediasmith_queue_status';
 	const LOCK   = 'mediasmith_queue_lock';
+	const CURR   = 'mediasmith_queue_current';
+
+	/**
+	 * Seconds to wait after a rate-limit or outage error in the current batch.
+	 *
+	 * @var int
+	 */
+	private static $pause = 0;
 
 	/**
 	 * Hooks.
@@ -146,9 +154,22 @@ class MediaSmith_Queue {
 		$batch = array_splice( $queue, 0, max( 1, $size ) );
 		update_option( self::OPTION, $queue, false );
 
-		$status = self::status();
-		foreach ( $batch as $item ) {
+		$status      = self::status();
+		self::$pause = 0;
+		$processed   = 0;
+		foreach ( $batch as $i => $item ) {
+			update_option( self::CURR, (int) $item['id'], false );
 			$errors = self::run_item( $item );
+			if ( self::$pause ) {
+				// Rate limited or the API is down: put this item and the rest back, try later.
+				$queue = array_merge( array_slice( $batch, $i ), $queue );
+				update_option( self::OPTION, $queue, false );
+				/* translators: %d: seconds. */
+				$status['last_error']   = sprintf( __( 'The API asked us to slow down. Paused for %d seconds.', 'mediasmith' ), self::$pause );
+				$status['paused_until'] = time() + self::$pause;
+				break;
+			}
+			++$processed;
 			if ( $errors ) {
 				++$status['failed'];
 				$status['last_error'] = '#' . (int) $item['id'] . ': ' . implode( '; ', $errors );
@@ -157,13 +178,61 @@ class MediaSmith_Queue {
 			}
 		}
 		$status['last_run'] = time();
+		if ( ! self::$pause ) {
+			$status['paused_until'] = 0;
+		}
 		update_option( self::STATUS, $status, false );
+		delete_option( self::CURR );
 		delete_transient( self::LOCK );
 
 		if ( ! empty( $queue ) ) {
-			self::schedule( (int) MediaSmith_Settings::get( 'batch_delay' ) );
+			self::schedule( max( (int) MediaSmith_Settings::get( 'batch_delay' ), self::$pause ) );
 		}
-		return count( $batch );
+		return $processed;
+	}
+
+	/**
+	 * Progress for the live queue screen.
+	 *
+	 * @return array
+	 */
+	public static function progress() {
+		$items  = self::items();
+		$status = self::status();
+		$next   = 0;
+		if ( function_exists( 'as_next_scheduled_action' ) ) {
+			$n    = as_next_scheduled_action( self::HOOK, array(), 'mediasmith' );
+			$next = is_int( $n ) ? $n : ( true === $n ? time() : 0 );
+		} else {
+			$next = (int) wp_next_scheduled( self::HOOK );
+		}
+		$current = (int) get_option( self::CURR, 0 );
+		$stale   = $items && $next && $next < time() - 5 * MINUTE_IN_SECONDS;
+		return array(
+			'waiting'      => count( $items ),
+			'done'         => (int) $status['done'],
+			'failed'       => (int) $status['failed'],
+			'last_error'   => (string) $status['last_error'],
+			'last_run'     => (int) $status['last_run'],
+			'next_run'     => $next,
+			'now'          => time(),
+			'running'      => (bool) get_transient( self::LOCK ),
+			'current'      => $current,
+			'current_file' => $current ? basename( (string) get_post_meta( $current, '_wp_attached_file', true ) ) : '',
+			'paused_until' => isset( $status['paused_until'] ) ? (int) $status['paused_until'] : 0,
+			'stale'        => (bool) $stale,
+			'runner'       => self::runner(),
+			'next'         => array_map(
+				static function ( $item ) {
+					return array(
+						'id'    => (int) $item['id'],
+						'file'  => basename( (string) get_post_meta( (int) $item['id'], '_wp_attached_file', true ) ),
+						'tasks' => array_values( (array) $item['tasks'] ),
+					);
+				},
+				array_slice( $items, 0, 10 )
+			),
+		);
 	}
 
 	/**
@@ -174,7 +243,7 @@ class MediaSmith_Queue {
 	 */
 	public static function run_item( array $item ) {
 		$errors = array();
-		$ignore = array( 'mediasmith_name_ok', 'mediasmith_excluded', 'mediasmith_same', 'mediasmith_not_image' );
+		$ignore = array( 'mediasmith_name_ok', 'mediasmith_excluded', 'mediasmith_same', 'mediasmith_not_image', 'mediasmith_not_raster' );
 		foreach ( (array) $item['tasks'] as $task ) {
 			$result = null;
 			if ( 'preview' === $task ) {
@@ -185,6 +254,11 @@ class MediaSmith_Queue {
 				$result = MediaSmith_Metadata::apply_alt( $item['id'], ! empty( $item['overwrite'] ) ? true : null );
 			} elseif ( 'meta' === $task ) {
 				$result = MediaSmith_Metadata::apply_meta_description( $item['id'], ! empty( $item['overwrite'] ) ? true : null );
+			}
+			if ( is_wp_error( $result ) && in_array( $result->get_error_code(), array( 'mediasmith_rate_limited', 'mediasmith_api_unavailable' ), true ) ) {
+				$data        = $result->get_error_data();
+				self::$pause = max( 60, (int) MediaSmith_Settings::get( 'batch_delay' ) * 2, is_array( $data ) && isset( $data['retry_after'] ) ? (int) $data['retry_after'] : 0 );
+				return array( $task . ': ' . $result->get_error_message() );
 			}
 			if ( is_wp_error( $result ) && ! in_array( $result->get_error_code(), $ignore, true ) ) {
 				$errors[] = $task . ': ' . $result->get_error_message();

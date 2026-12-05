@@ -350,6 +350,163 @@ foreach ( array( 'file', 'references_updated' ) as $crash_at ) {
 	wp_delete_post( $c_post, true );
 }
 
+
+// ---- Group B: editor UX, purge, progress, backoff --------------------------
+
+$editor_role = get_role( 'editor' );
+$check( $editor_role && $editor_role->has_cap( 'mediasmith_generate' ), 'editors get mediasmith_generate' );
+$ed = wp_insert_user( array( 'user_login' => 'ms_editor_' . wp_rand( 1000, 9999 ), 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
+$sub = wp_insert_user( array( 'user_login' => 'ms_sub_' . wp_rand( 1000, 9999 ), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
+$btmp = wp_tempnam( 'b.jpg' );
+$img( $btmp, array( 50, 160, 90 ) );
+$bid = media_handle_sideload( array( 'name' => 'IMG_5555.JPG', 'tmp_name' => $btmp ), $parent );
+$rest = function ( $method, $route ) {
+	$req = new WP_REST_Request( $method, '/mediasmith/v1' . $route );
+	return rest_do_request( $req );
+};
+wp_set_current_user( $ed );
+$r = $rest( 'POST', '/attachments/' . $bid . '/alt' );
+$check( 200 === $r->get_status() && '' !== $r->get_data()['alt'], 'editor can generate alt via REST' );
+$r = $rest( 'POST', '/attachments/' . $bid . '/rename' );
+$check( in_array( $r->get_status(), array( 401, 403 ), true ), 'editor cannot rename (' . $r->get_status() . ')' );
+$r = $rest( 'GET', '/queue' );
+$check( 200 === $r->get_status() && isset( $r->get_data()['waiting'], $r->get_data()['next_run'], $r->get_data()['stale'] ), 'editor can read queue progress' );
+$check( ! MediaSmith_Plugin::current_user_can(), 'editor has no manage_options' );
+wp_set_current_user( $sub );
+$r = $rest( 'POST', '/attachments/' . $bid . '/alt' );
+$check( in_array( $r->get_status(), array( 401, 403 ), true ), 'subscriber refused' );
+wp_set_current_user( $admin ? $admin[0]->ID : 1 );
+$r = $rest( 'POST', '/attachments/' . $bid . '/exclude' );
+$check( 200 === $r->get_status() && MediaSmith_Settings::is_excluded( $bid ), 'exclude via REST' );
+$r = $rest( 'POST', '/attachments/' . $bid . '/include' );
+$check( 200 === $r->get_status() && ! MediaSmith_Settings::is_excluded( $bid ), 'include via REST' );
+$check( false !== strpos( MediaSmith_Admin::action_buttons( $bid ), 'data-task="rename"' ), 'admin sees rename button' );
+$fields = MediaSmith_Admin::action_field( array(), get_post( $bid ) );
+$check( isset( $fields['mediasmith_actions'] ), 'buttons in attachment edit/modal fields' );
+$rows = MediaSmith_Admin::row_actions( array(), get_post( $bid ) );
+$check( isset( $rows['mediasmith'] ) && false !== strpos( $rows['mediasmith'], 'mediasmith-action' ), 'list row actions' );
+
+// Purge: LiteSpeed hooks, Cloudflare by URL, and the action for others.
+$bref = wp_insert_post( array( 'post_title' => 'Purge ref', 'post_status' => 'publish', 'post_content' => '<img src="' . wp_get_attachment_url( $bid ) . '">' ) );
+$b_old = wp_get_attachment_url( $bid );
+if ( ! defined( 'LSCWP_V' ) ) {
+	define( 'LSCWP_V', 'test' );
+}
+$ls_urls = array();
+$ls_posts = array();
+$cf_calls = array();
+$purged  = array();
+add_action( 'litespeed_purge_url', function ( $u ) use ( &$ls_urls ) { $ls_urls[] = $u; } );
+add_action( 'litespeed_purge_post', function ( $p ) use ( &$ls_posts ) { $ls_posts[] = $p; } );
+add_action( 'mediasmith_purge_urls', function ( $u ) use ( &$purged ) { $purged = $u; } );
+MediaSmith_Settings::set( 'cf_zone', str_repeat( 'a', 32 ) );
+update_option( 'mediasmith_cf_token', 'test-cf-token', false );
+$cf = function ( $pre, $args, $url ) use ( &$cf_calls ) {
+	if ( false !== strpos( $url, 'api.cloudflare.com' ) ) {
+		$cf_calls[] = array( 'url' => $url, 'files' => json_decode( $args['body'], true )['files'], 'auth' => $args['headers']['Authorization'] );
+		return array( 'headers' => array(), 'body' => '{"success":true}', 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+	}
+	return $pre;
+};
+add_filter( 'pre_http_request', $cf, 10, 3 );
+$br = MediaSmith_Renamer::rename( $bid, true );
+$check( ! is_wp_error( $br ), 'rename for purge test' );
+$check( in_array( $b_old, $purged, true ) && in_array( wp_get_attachment_url( $bid ), $purged, true ), 'purge list has old and new file URLs' );
+$check( in_array( get_permalink( $bref ), $purged, true ), 'purge list has the page that references the image' );
+$check( in_array( $b_old, $ls_urls, true ) && in_array( $bref, $ls_posts, true ), 'LiteSpeed purge hooks fired' );
+$check( 1 <= count( $cf_calls ) && in_array( $b_old, $cf_calls[0]['files'], true ) && 'Bearer test-cf-token' === $cf_calls[0]['auth'] && false !== strpos( $cf_calls[0]['url'], '/zones/' . str_repeat( 'a', 32 ) . '/purge_cache' ), 'Cloudflare purge by URL' );
+$max_chunk = 0;
+foreach ( $cf_calls as $c ) {
+	$max_chunk = max( $max_chunk, count( $c['files'] ) );
+}
+$check( $max_chunk <= 30, 'Cloudflare chunks of 30 or fewer' );
+$big = array();
+for ( $i = 0; $i < 65; $i++ ) {
+	$big[] = home_url( '/x' . $i . '.jpg' );
+}
+$cf_calls = array();
+$check( 'ok' === MediaSmith_Purge::cloudflare_purge( $big ) && 3 === count( $cf_calls ), '65 URLs sent in 3 requests' );
+$cf_calls = array();
+$purged   = array();
+MediaSmith_Renamer::revert( $br['log_id'] );
+$check( in_array( $b_old, $purged, true ) && count( $cf_calls ) >= 1, 'purge after undo too' );
+remove_filter( 'pre_http_request', $cf, 10 );
+delete_option( 'mediasmith_cf_token' );
+MediaSmith_Settings::set( 'cf_zone', '' );
+$check( 'test-cf-token' !== get_option( 'mediasmith_cf_token' ), 'test token removed' );
+wp_delete_post( $bref, true );
+
+// Backoff: 429 with Retry-After, then success.
+MediaSmith_Settings::grant_consent( 1 );
+$calls  = 0;
+$delays = array();
+$flaky  = function ( $pre, $args, $url ) use ( &$calls ) {
+	if ( false === strpos( $url, 'api.x.ai' ) ) {
+		return $pre;
+	}
+	++$calls;
+	if ( $calls < 3 ) {
+		return array( 'headers' => array( 'retry-after' => '7' ), 'body' => '{"error":"slow down"}', 'response' => array( 'code' => 429, 'message' => 'Too Many Requests' ), 'cookies' => array(), 'filename' => null );
+	}
+	return array( 'headers' => array(), 'body' => wp_json_encode( array( 'choices' => array( array( 'message' => array( 'content' => 'Fine.' ) ) ) ) ), 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+};
+$rec = function ( $d ) use ( &$delays ) {
+	$delays[] = $d;
+	return 0;
+};
+add_filter( 'pre_http_request', $flaky, 10, 3 );
+add_filter( 'mediasmith_retry_delay', $rec );
+$r = ( new MediaSmith_Provider_XAI( 'test-not-a-key', 'grok-4.7' ) )->meta_description( 'T', 'B', array() );
+$check( 'Fine.' === $r && 3 === $calls, 'retried 429 twice then succeeded' );
+$check( array( 7, 7 ) === $delays, 'honoured Retry-After (' . implode( ',', $delays ) . ')' );
+remove_filter( 'pre_http_request', $flaky, 10 );
+$calls  = 0;
+$delays = array();
+$down   = function ( $pre, $args, $url ) use ( &$calls ) {
+	if ( false === strpos( $url, 'api.x.ai' ) ) {
+		return $pre;
+	}
+	++$calls;
+	return array( 'headers' => array(), 'body' => '{}', 'response' => array( 'code' => 503, 'message' => 'Unavailable' ), 'cookies' => array(), 'filename' => null );
+};
+add_filter( 'pre_http_request', $down, 10, 3 );
+$r = ( new MediaSmith_Provider_XAI( 'test-not-a-key', 'grok-4.7' ) )->meta_description( 'T', 'B', array() );
+$check( is_wp_error( $r ) && 'mediasmith_api_unavailable' === $r->get_error_code() && 3 === $calls, '503: three tries then gives up' );
+$check( array( 1, 2 ) === $delays, 'exponential backoff 1s, 2s (' . implode( ',', $delays ) . ')' );
+remove_filter( 'pre_http_request', $down, 10 );
+remove_filter( 'mediasmith_retry_delay', $rec );
+if ( $saved_consent ) {
+	update_option( 'mediasmith_consent', $saved_consent, false );
+} else {
+	delete_option( 'mediasmith_consent' );
+}
+
+// Queue pauses and keeps the item on a rate limit.
+class MediaSmith_Smoke_Limited_Provider implements MediaSmith_Provider {
+	public function describe_image( $file, array $context ) {
+		return new WP_Error( 'mediasmith_rate_limited', 'slow down', array( 'retry_after' => 120 ) );
+	}
+	public function meta_description( $title, $text, array $context ) {
+		return new WP_Error( 'mediasmith_rate_limited', 'slow down', array( 'retry_after' => 120 ) );
+	}
+}
+MediaSmith_Queue::clear();
+update_option( MediaSmith_Queue::STATUS, array(), false );
+delete_post_meta( $eid2, '_mediasmith_suggestion' );
+delete_post_meta( $eid2, '_wp_attachment_image_alt' );
+MediaSmith_AI::set_provider( new MediaSmith_Smoke_Limited_Provider() );
+MediaSmith_Queue::enqueue( array( $eid2 ), array( 'alt' ) );
+$n  = MediaSmith_Queue::process();
+$st = MediaSmith_Queue::status();
+$check( 0 === $n && 1 === count( MediaSmith_Queue::items() ) && 0 === (int) $st['failed'], 'rate-limited item kept in queue, not failed' );
+$check( $st['paused_until'] >= time() + 100, 'queue paused for Retry-After' );
+MediaSmith_AI::set_provider( null );
+MediaSmith_Queue::clear();
+update_option( MediaSmith_Queue::STATUS, array(), false );
+require_once ABSPATH . 'wp-admin/includes/user.php';
+wp_delete_user( $ed );
+wp_delete_user( $sub );
+
 delete_option( 'smoke_test_widget_opt' );
 WP_CLI::log( $fails ? "$fails FAILED" : 'ALL PASSED' );
 if ( $fails ) {

@@ -15,3 +15,8 @@
 .mediasmith .column-date { width: 160px; }
 .mediasmith .column-type { width: 70px; }
 .mediasmith code { word-break: break-all; }
+.mediasmith .ms-p-progress { height: 6px; max-width: 480px; background: #f0f0f1; border-radius: 3px; overflow: hidden; margin: 0 0 12px; }
+.mediasmith .ms-p-progress span { display: block; height: 100%; background: #2271b1; }
+.mediasmith-actions .mediasmith-action { margin: 0 4px 4px 0; }
+.mediasmith-action-status { display: inline-block; margin-left: 4px; color: #50575e; }
+.mediasmith-action[aria-disabled="true"] { opacity: .6; pointer-events: none; }

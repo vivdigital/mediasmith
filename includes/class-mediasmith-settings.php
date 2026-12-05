@@ -38,6 +38,7 @@ class MediaSmith_Settings {
 			'max_slug_length'     => 60,
 			'site_context'        => '',
 			'delete_on_uninstall' => 0,
+			'cf_zone'             => '',
 		);
 	}
 
@@ -99,6 +100,17 @@ class MediaSmith_Settings {
 		$out['batch_size']      = isset( $input['batch_size'] ) ? max( 1, min( 25, absint( $input['batch_size'] ) ) ) : $out['batch_size'];
 		$out['batch_delay']     = isset( $input['batch_delay'] ) ? max( 10, min( 3600, absint( $input['batch_delay'] ) ) ) : $out['batch_delay'];
 		$out['max_slug_length'] = isset( $input['max_slug_length'] ) ? max( 20, min( 100, absint( $input['max_slug_length'] ) ) ) : $out['max_slug_length'];
+
+		$out['cf_zone'] = isset( $input['cf_zone'] ) ? substr( preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $input['cf_zone'] ) ), 0, 32 ) : '';
+		if ( isset( $input['cf_token'] ) ) {
+			$token = trim( sanitize_text_field( wp_unslash( $input['cf_token'] ) ) );
+			if ( '' !== $token ) {
+				update_option( MediaSmith_Purge::TOKEN_OPTION, $token, false );
+			}
+		}
+		if ( ! empty( $input['clear_cf_token'] ) ) {
+			delete_option( MediaSmith_Purge::TOKEN_OPTION );
+		}
 
 		if ( false === strpos( $out['privacy_name'], '{n}' ) ) {
 			$out['privacy_name'] .= '-{n}';
