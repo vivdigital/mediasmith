@@ -449,6 +449,87 @@ MediaSmith_Settings::set( 'cf_zone', '' );
 $check( 'test-cf-token' !== get_option( 'mediasmith_cf_token' ), 'test token removed' );
 wp_delete_post( $bref, true );
 
+// Common cache plugins: public functions, full-cache fallback, metadata, hint.
+$GLOBALS['ms_cache_calls'] = array();
+if ( ! function_exists( 'rocket_clean_files' ) ) {
+	function rocket_clean_files( $u ) { $GLOBALS['ms_cache_calls']['rocket_files'][] = $u; }
+}
+if ( ! function_exists( 'w3tc_flush_url' ) ) {
+	function w3tc_flush_url( $u ) { $GLOBALS['ms_cache_calls']['w3tc_url'][] = $u; }
+}
+if ( ! function_exists( 'w3tc_flush_post' ) ) {
+	function w3tc_flush_post( $id ) { $GLOBALS['ms_cache_calls']['w3tc_post'][] = $id; }
+}
+if ( ! function_exists( 'wpsc_delete_url_cache' ) ) {
+	function wpsc_delete_url_cache( $u ) { $GLOBALS['ms_cache_calls']['wpsc_url'][] = $u; }
+}
+if ( ! function_exists( 'sg_cachepress_purge_cache' ) ) {
+	function sg_cachepress_purge_cache( $u = null ) { $GLOBALS['ms_cache_calls']['sg'][] = $u; }
+}
+if ( ! function_exists( 'wpfc_clear_cache_by_url' ) ) {
+	function wpfc_clear_cache_by_url( $u ) { $GLOBALS['ms_cache_calls']['wpfc_url'][] = $u; }
+}
+if ( ! function_exists( 'wpfc_clear_post_cache_by_id' ) ) {
+	function wpfc_clear_post_cache_by_id( $id ) { $GLOBALS['ms_cache_calls']['wpfc_post'][] = $id; }
+}
+if ( ! function_exists( 'rocket_clean_domain' ) ) {
+	function rocket_clean_domain() { $GLOBALS['ms_cache_calls']['rocket_domain'][] = 1; }
+}
+if ( ! function_exists( 'wpfc_clear_all_cache' ) ) {
+	function wpfc_clear_all_cache() { $GLOBALS['ms_cache_calls']['wpfc_all'][] = 1; }
+}
+$found = MediaSmith_Purge::detected();
+$check( isset( $found['litespeed'], $found['wp_rocket'], $found['w3tc'], $found['super_cache'], $found['siteground'], $found['wpfc'] ), 'common cache plugins detected from public functions' );
+$check( ! isset( $found['hostinger'] ) && ! isset( $found['breeze'] ), 'Hostinger and Breeze stay inactive without their classes' );
+$cache_action = array();
+add_action( 'mediasmith_purge_cache', function ( $u, $p, $c, $d ) use ( &$cache_action ) { $cache_action = array( $u, $p, $c, $d ); }, 10, 4 );
+$GLOBALS['ms_cache_calls'] = array();
+$sample_urls = array( home_url( '/sample.jpg' ), get_permalink( $bid ) );
+$sample_posts = array( (int) $bid );
+MediaSmith_Purge::purge( $sample_urls, $sample_posts, 'rename' );
+$check( $sample_urls === ( $GLOBALS['ms_cache_calls']['rocket_files'][0] ?? null ), 'WP Rocket rocket_clean_files got the URLs' );
+$check( in_array( $sample_urls[0], $GLOBALS['ms_cache_calls']['w3tc_url'] ?? array(), true ) && in_array( $bid, $GLOBALS['ms_cache_calls']['w3tc_post'] ?? array(), true ), 'W3 Total Cache flushed URL and post' );
+$check( in_array( $sample_urls[0], $GLOBALS['ms_cache_calls']['wpsc_url'] ?? array(), true ), 'WP Super Cache wpsc_delete_url_cache' );
+$check( in_array( $sample_urls[0], $GLOBALS['ms_cache_calls']['sg'] ?? array(), true ), 'SiteGround Optimizer purged by URL' );
+$check( in_array( $sample_urls[0], $GLOBALS['ms_cache_calls']['wpfc_url'] ?? array(), true ) && in_array( $bid, $GLOBALS['ms_cache_calls']['wpfc_post'] ?? array(), true ), 'WP Fastest Cache purged URL and post' );
+$check( isset( $cache_action[2], $cache_action[3]['wp_rocket'] ) && 'rename' === $cache_action[2], 'mediasmith_purge_cache action fired with context' );
+$check( empty( $GLOBALS['ms_cache_calls']['rocket_domain'] ) && empty( $GLOBALS['ms_cache_calls']['wpfc_all'] ), 'full-cache helpers skipped when per-URL exists' );
+delete_transient( MediaSmith_Purge::HINT_TRANSIENT );
+
+// Full-cache fallback when only a domain/all helper exists (hide the per-URL functions via a dummy detected list + direct calls).
+$GLOBALS['ms_cache_calls'] = array();
+MediaSmith_Purge::purge_wp_rocket( array(), array() );
+MediaSmith_Purge::purge_wpfc( array(), array() );
+$check( empty( $GLOBALS['ms_cache_calls']['rocket_domain'] ) && empty( $GLOBALS['ms_cache_calls']['wpfc_all'] ), 'full flush not used when URL/post helpers exist even with empty lists' );
+
+$meta_purged = array();
+$meta_ctx    = '';
+add_action( 'mediasmith_purge_cache', function ( $u, $p, $c ) use ( &$meta_purged, &$meta_ctx ) { $meta_purged = $u; $meta_ctx = $c; }, 10, 3 );
+$mparent = wp_insert_post( array( 'post_title' => 'Cache parent', 'post_status' => 'publish', 'post_content' => 'body' ) );
+wp_update_post( array( 'ID' => $bid, 'post_parent' => $mparent ) );
+MediaSmith_Settings::grant_consent( 1 );
+$applied = MediaSmith_Metadata::apply_alt( $bid, true );
+$check( ! is_wp_error( $applied ) && is_array( $applied ), 'alt apply for metadata purge' );
+$check( 'metadata' === $meta_ctx && ( in_array( get_permalink( $bid ), $meta_purged, true ) || in_array( get_permalink( $mparent ), $meta_purged, true ) ), 'metadata change purges the attachment or parent page' );
+wp_update_post( array( 'ID' => $bid, 'post_parent' => 0 ) );
+wp_delete_post( $mparent, true );
+
+add_filter( 'mediasmith_detected_caches', '__return_empty_array' );
+remove_all_actions( 'mediasmith_purge_urls' );
+remove_all_actions( 'mediasmith_purge_cache' );
+delete_transient( MediaSmith_Purge::HINT_TRANSIENT );
+MediaSmith_Purge::purge( array( home_url( '/hint.jpg' ) ), array(), 'rename' );
+$check( (bool) get_transient( MediaSmith_Purge::HINT_TRANSIENT ), 'rename with no cache sets a clear-cache notice' );
+delete_transient( MediaSmith_Purge::HINT_TRANSIENT );
+MediaSmith_Purge::purge( array( home_url( '/hint.jpg' ) ), array(), 'metadata' );
+$check( ! get_transient( MediaSmith_Purge::HINT_TRANSIENT ), 'metadata change does not set the rename notice' );
+remove_filter( 'mediasmith_detected_caches', '__return_empty_array' );
+ob_start();
+set_transient( MediaSmith_Purge::HINT_TRANSIENT, 1, DAY_IN_SECONDS );
+MediaSmith_Admin::notices();
+$hint_html = ob_get_clean();
+$check( false !== strpos( $hint_html, 'No supported page cache' ) && ! get_transient( MediaSmith_Purge::HINT_TRANSIENT ), 'admin notice suggests a cache clear and is shown once' );
+
 // Backoff: 429 with Retry-After, then success.
 MediaSmith_Settings::grant_consent( 1 );
 $calls  = 0;

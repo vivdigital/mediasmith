@@ -46,10 +46,12 @@ Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, rele
 - The *Messy filenames* filter is one SQL query, and the reference scan searches for full upload paths (never bare basenames), so big libraries and short names like `logo.png` stay fast and safe.
 
 ### Cache purge
-After every rename and undo, MediaSmith purges the old and new file URLs and every page whose content changed:
-- **LiteSpeed Cache** through its `litespeed_purge_url` and `litespeed_purge_post` hooks, when the plugin is active.
+After every rename, undo and metadata change, MediaSmith purges the affected file URLs and pages (or the whole cache if a plugin has no per-URL API):
+- **LiteSpeed Cache**, **WP Rocket**, **W3 Total Cache**, **WP Super Cache**, **SiteGround Optimizer**, **Breeze** and **WP Fastest Cache**, using each plugin's public purge functions or actions.
+- **Hostinger**: page cache is LiteSpeed-based, so LiteSpeed Cache is used when it is active. Detected caches are listed under Settings.
 - **Cloudflare** purge-by-URL (optional): add the zone ID and an API token with only the *Zone > Cache Purge* permission for that zone. The token is stored in a separate, non-autoloaded option and never shown again (or define `MEDIASMITH_CF_TOKEN`).
-- Anything else can hook `do_action( 'mediasmith_purge_urls', $urls, $post_ids )`.
+- Anything else can hook `do_action( 'mediasmith_purge_cache', $urls, $post_ids, $context, $detected )` or `do_action( 'mediasmith_purge_urls', $urls, $post_ids )`.
+- If no supported cache is detected, a one-line admin notice after a rename reminds you to clear your cache.
 
 ### On upload (both off by default)
 - Auto alt text for new uploads.
@@ -120,7 +122,7 @@ wp mediasmith consent [status|grant|revoke]  # consent to send images to xAI
 | ![Inline actions in the Media modal](docs/screenshots/10-media-modal-actions.png) | ![Usage and cost per image](docs/screenshots/11-usage.png) |
 
 ## Developers
-- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_generate_capability` (default `mediasmith_generate`), `mediasmith_generate_roles`, `mediasmith_retry_attempts`, `mediasmith_retry_delay`, `mediasmith_models`, `mediasmith_model_prices`, `mediasmith_locale`, `mediasmith_focus_keyword`, `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints), `mediasmith_purge_urls` and `mediasmith_analysis_image` (the stripped copy about to be sent).
+- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_generate_capability` (default `mediasmith_generate`), `mediasmith_generate_roles`, `mediasmith_retry_attempts`, `mediasmith_retry_delay`, `mediasmith_models`, `mediasmith_model_prices`, `mediasmith_locale`, `mediasmith_focus_keyword`, `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, `mediasmith_cache_integrations`, `mediasmith_detected_caches`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints), `mediasmith_purge_urls`, `mediasmith_purge_cache`, `mediasmith_metadata_updated` and `mediasmith_analysis_image` (the stripped copy about to be sent).
 - An offline mock provider is used for tests: `define( 'MEDIASMITH_PROVIDER', 'mock' );`.
 - To run the end-to-end smoke test on a **throwaway** site, use `wp eval-file wp-content/plugins/mediasmith/tests/smoke-test.php`.
 - To build a WordPress.org-ready zip (no tests, docs or dev files), run `bin/build-zip.sh` (output in `dist/`).

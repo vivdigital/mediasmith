@@ -23,7 +23,7 @@ MediaSmith tidies your Media Library.
 * **Privacy mode** for medical, legal and other sensitive sites: nothing is sent to the API, and files and alt text use your templates (for example "Patient result, view 3").
 * **Gentle background queue** for large libraries, in small, spaced-out batches (Action Scheduler when available, WP-Cron otherwise).
 * **Inline buttons** to generate alt text, rename or exclude an image from the Media Library, the Media modal and the edit screen. Editors can generate alt text; renames stay with administrators.
-* **Cache purge** after renames: LiteSpeed Cache automatically, Cloudflare by URL with a zone-scoped token, and a hook for others.
+* **Cache purge** after renames, undo and metadata changes: LiteSpeed Cache, WP Rocket, W3 Total Cache, WP Super Cache, SiteGround Optimizer, Hostinger (via LiteSpeed), Breeze and WP Fastest Cache automatically, Cloudflare by URL with a zone-scoped token, and hooks for others. If no cache is detected, a notice after a rename reminds you to clear it.
 * **Usage tab** with real token counts and cost per image.
 * **WP-CLI**: `wp mediasmith alt|rename|meta|run|undo|log|queue|recover|consent`.
 
@@ -112,4 +112,4 @@ By default the redirects and undo log are kept, so old URLs keep redirecting if 
 == Changelog ==
 
 = 0.1.0 =
-* First release. Default model is grok-4.3 (about $0.0009 per image); grok-4.7 remains available.
+* First release. Default model is grok-4.3 (about $0.0009 per image); grok-4.7 remains available. Cache purge covers the common cache plugins.

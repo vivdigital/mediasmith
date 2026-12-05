@@ -184,7 +184,8 @@ class MediaSmith_Metadata {
 
 		/* translators: %s: alt text. */
 		$summary = isset( $changes['alt'] ) ? sprintf( __( 'Alt text: %s', 'mediasmith' ), $changes['alt'][1] ) : __( 'Updated image details', 'mediasmith' );
-		MediaSmith_DB::add_log( $attachment_id, 'alt', $summary, array( 'changes' => $changes ) );
+		$log_id  = MediaSmith_DB::add_log( $attachment_id, 'alt', $summary, array( 'changes' => $changes ) );
+		do_action( 'mediasmith_metadata_updated', $attachment_id, 'alt', $log_id );
 		return $changes;
 	}
 
@@ -228,7 +229,7 @@ class MediaSmith_Metadata {
 		}
 		if ( ! $dry_run ) {
 			update_post_meta( $post_id, $key, wp_slash( $new ) );
-			MediaSmith_DB::add_log(
+			$log_id = MediaSmith_DB::add_log(
 				$post_id,
 				'meta',
 				/* translators: %s: meta description. */
@@ -239,6 +240,7 @@ class MediaSmith_Metadata {
 					'new' => $new,
 				)
 			);
+			do_action( 'mediasmith_metadata_updated', $post_id, 'meta', $log_id );
 		}
 		return array( $old, $new );
 	}

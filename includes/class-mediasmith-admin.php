@@ -242,6 +242,13 @@ class MediaSmith_Admin {
 			delete_transient( 'mediasmith_notice_' . get_current_user_id() );
 			printf( '<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>', esc_attr( $notice['type'] ), wp_kses_post( $notice['message'] ) );
 		}
+		if ( current_user_can( 'manage_options' ) && get_transient( MediaSmith_Purge::HINT_TRANSIENT ) ) {
+			delete_transient( MediaSmith_Purge::HINT_TRANSIENT );
+			printf(
+				'<div class="notice notice-info is-dismissible"><p>%s</p></div>',
+				esc_html__( 'MediaSmith renamed files. No supported page cache was detected, so clear your cache if you use one, so visitors see the new file names.', 'mediasmith' )
+			);
+		}
 	}
 
 	/**
@@ -1115,8 +1122,16 @@ class MediaSmith_Admin {
 		echo '</table>';
 
 		$has_cf_token = '' !== MediaSmith_Purge::cloudflare_token();
-		echo '<h2>' . esc_html__( 'Cache purge after renames', 'mediasmith' ) . '</h2><table class="form-table" role="presentation">';
-		echo '<tr><th scope="row">' . esc_html__( 'LiteSpeed Cache', 'mediasmith' ) . '</th><td>' . esc_html( MediaSmith_Purge::litespeed_active() ? __( 'Detected. Changed pages and old file URLs are purged automatically.', 'mediasmith' ) : __( 'Not active.', 'mediasmith' ) ) . '</td></tr>';
+		$detected     = MediaSmith_Purge::detected();
+		echo '<h2>' . esc_html__( 'Cache purge', 'mediasmith' ) . '</h2><table class="form-table" role="presentation">';
+		echo '<tr><th scope="row">' . esc_html__( 'Detected caches', 'mediasmith' ) . '</th><td>';
+		if ( $detected ) {
+			echo '<p>' . esc_html( implode( ', ', array_values( $detected ) ) ) . '</p>';
+			echo '<p class="description">' . esc_html__( 'Changed pages and file URLs are purged automatically after renames, undo and metadata updates. Hostinger page cache is purged through LiteSpeed Cache.', 'mediasmith' ) . '</p>';
+		} else {
+			echo '<p>' . esc_html__( 'None of the supported cache plugins are active (LiteSpeed Cache, WP Rocket, W3 Total Cache, WP Super Cache, SiteGround Optimizer, Hostinger Tools, Breeze, WP Fastest Cache). After a rename, a notice will remind you to clear any cache you use.', 'mediasmith' ) . '</p>';
+		}
+		echo '</td></tr>';
 		self::text_row( __( 'Cloudflare zone ID', 'mediasmith' ), 'cf_zone', $s['cf_zone'], __( 'Optional. Found on the zone Overview page in Cloudflare.', 'mediasmith' ) );
 		echo '<tr><th scope="row"><label for="ms-cf-token">' . esc_html__( 'Cloudflare API token', 'mediasmith' ) . '</label></th><td>';
 		if ( defined( 'MEDIASMITH_CF_TOKEN' ) ) {
@@ -1134,7 +1149,7 @@ class MediaSmith_Admin {
 			echo '<p class="description">' . esc_html( sprintf( __( 'Last purge: %1$s, %2$d URLs. Cloudflare: %3$s', 'mediasmith' ), wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $last['time'] ), (int) $last['urls'], '' !== $last['cloudflare'] ? $last['cloudflare'] : __( 'not set up', 'mediasmith' ) ) ) . '</p>';
 		}
 		echo '</td></tr></table>';
-		echo '<p class="description">' . esc_html__( 'Other caches can hook the mediasmith_purge_urls action.', 'mediasmith' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'Other caches can hook the mediasmith_purge_cache or mediasmith_purge_urls actions.', 'mediasmith' ) . '</p>';
 
 		echo '<h2>' . esc_html__( 'Uninstall', 'mediasmith' ) . '</h2><table class="form-table" role="presentation"><tr><th scope="row">' . esc_html__( 'Data', 'mediasmith' ) . '</th><td>';
 		self::checkbox( 'delete_on_uninstall', $s['delete_on_uninstall'], __( 'Delete all MediaSmith data on uninstall (settings, API key, undo log and redirects)', 'mediasmith' ) );
