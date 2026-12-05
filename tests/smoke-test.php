@@ -384,7 +384,7 @@ $check( false !== strpos( MediaSmith_Admin::action_buttons( $bid ), 'data-task="
 $fields = MediaSmith_Admin::action_field( array(), get_post( $bid ) );
 $check( isset( $fields['mediasmith_actions'] ), 'buttons in attachment edit/modal fields' );
 $rows = MediaSmith_Admin::row_actions( array(), get_post( $bid ) );
-$check( isset( $rows['mediasmith'] ) && false !== strpos( $rows['mediasmith'], 'mediasmith-action' ), 'list row actions' );
+$check( isset( $rows['mediasmith_0'], $rows['mediasmith_1'] ) && false !== strpos( $rows['mediasmith_0'], 'data-task="alt"' ) && false !== strpos( end( $rows ), 'mediasmith-action-status' ), 'list row actions (separate links)' );
 
 // Purge: LiteSpeed hooks, Cloudflare by URL, and the action for others.
 $bref = wp_insert_post( array( 'post_title' => 'Purge ref', 'post_status' => 'publish', 'post_content' => '<img src="' . wp_get_attachment_url( $bid ) . '">' ) );
@@ -506,6 +506,130 @@ update_option( MediaSmith_Queue::STATUS, array(), false );
 require_once ABSPATH . 'wp-admin/includes/user.php';
 wp_delete_user( $ed );
 wp_delete_user( $sub );
+
+
+// ---- Group C: cost and quality ---------------------------------------------
+
+// Usage and cost.
+delete_option( 'mediasmith_usage' );
+$sample = array( 'prompt_tokens' => 1561, 'completion_tokens' => 134, 'prompt_tokens_details' => array( 'image_tokens' => 178, 'cached_tokens' => 1152 ), 'completion_tokens_details' => array( 'reasoning_tokens' => 87 ), 'cost_in_usd_ticks' => 27200000 );
+$check( abs( MediaSmith_Usage::cost( 'grok-4.7', $sample ) - 0.00272 ) < 1e-9, 'cost from API ticks' );
+unset( $sample['cost_in_usd_ticks'] );
+$check( abs( MediaSmith_Usage::cost( 'grok-4.7', $sample ) - 0.00272 ) < 1e-6, 'cost from price table matches API (' . MediaSmith_Usage::cost( 'grok-4.7', $sample ) . ')' );
+
+// Structured output, reasoning effort, detail and usage logging in the real provider (HTTP faked).
+MediaSmith_Settings::grant_consent( 1 );
+$bodies = array();
+$mode   = 'ok';
+$api    = function ( $pre, $args, $url ) use ( &$bodies, &$mode ) {
+	if ( false === strpos( $url, 'api.x.ai' ) ) {
+		return $pre;
+	}
+	$body     = json_decode( $args['body'], true );
+	$bodies[] = $body;
+	if ( 'schema400' === $mode && isset( $body['response_format'] ) ) {
+		return array( 'headers' => array(), 'body' => '{"error":"Invalid response_format for this model"}', 'response' => array( 'code' => 400, 'message' => 'Bad Request' ), 'cookies' => array(), 'filename' => null );
+	}
+	$content = wp_json_encode( array( 'alt' => 'Red strawberries in black trays', 'title' => 'Strawberries', 'caption' => 'c', 'description' => 'd', 'filename' => 'red-strawberries-black-trays' ) );
+	return array( 'headers' => array(), 'body' => wp_json_encode( array( 'choices' => array( array( 'message' => array( 'content' => $content ) ) ), 'usage' => array( 'prompt_tokens' => 500, 'completion_tokens' => 80, 'prompt_tokens_details' => array( 'image_tokens' => 178, 'cached_tokens' => 0 ), 'completion_tokens_details' => array( 'reasoning_tokens' => 0 ), 'cost_in_usd_ticks' => 7500000 ) ) ), 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+};
+add_filter( 'pre_http_request', $api, 10, 3 );
+$copy = MediaSmith_AI::prepare_image( get_attached_file( $eid2 ) );
+$x47  = new MediaSmith_Provider_XAI( 'test-not-a-key', 'grok-4.7', array( 'detail' => 'low', 'reasoning' => 'auto' ) );
+$out  = $x47->describe_image( $copy, array( 'language' => 'German (Germany) [de_DE]', 'focus_keyword' => 'kitchen remodel', 'parent_title' => 'Kitchen' ) );
+$b    = $bodies[0];
+$check( is_array( $out ) && 'red-strawberries-black-trays' === $out['filename'], 'structured JSON parsed' );
+$check( isset( $b['response_format']['json_schema']['schema']['required'] ) && 5 === count( $b['response_format']['json_schema']['schema']['required'] ) && false === $b['response_format']['json_schema']['schema']['additionalProperties'], 'json_schema sent (strict, 5 required keys)' );
+$check( 'low' === $b['reasoning_effort'] && 'low' === $b['messages'][1]['content'][0]['image_url']['detail'], 'grok-4.7: reasoning low, detail low' );
+$txt = $b['messages'][1]['content'][1]['text'];
+$check( false !== strpos( $txt, 'German' ) && false !== strpos( $txt, 'kitchen remodel' ), 'prompt has language and focus keyword' );
+$bodies = array();
+( new MediaSmith_Provider_XAI( 'test-not-a-key', 'grok-4.3', array( 'detail' => 'high' ) ) )->describe_image( $copy, array() );
+$check( 'none' === $bodies[0]['reasoning_effort'] && 'high' === $bodies[0]['messages'][1]['content'][0]['image_url']['detail'], 'grok-4.3: reasoning none, detail high' );
+$u = MediaSmith_Usage::get();
+$check( 2 === (int) $u['kinds']['describe']['calls'] && isset( $u['models']['grok-4.3'] ) && abs( MediaSmith_Usage::cost_per_image() - 0.00075 ) < 1e-9, 'usage logged per call (cost per image ' . MediaSmith_Usage::cost_per_image() . ')' );
+$check( false === strpos( wp_json_encode( $u ), 'test-not-a-key' ), 'usage log never holds the key' );
+$mode   = 'schema400';
+$bodies = array();
+delete_transient( 'mediasmith_no_schema_' . md5( 'grok-4.7' ) );
+$out = $x47->describe_image( $copy, array() );
+$check( is_array( $out ) && 2 === count( $bodies ) && ! isset( $bodies[1]['response_format'] ), 'falls back to plain JSON when schema is rejected' );
+delete_transient( 'mediasmith_no_schema_' . md5( 'grok-4.7' ) );
+wp_delete_file( $copy );
+remove_filter( 'pre_http_request', $api, 10 );
+delete_option( 'mediasmith_usage' );
+if ( $saved_consent ) {
+	update_option( 'mediasmith_consent', $saved_consent, false );
+} else {
+	delete_option( 'mediasmith_consent' );
+}
+
+// Site language, focus keyword and parent title reach the provider; cache keyed by settings.
+class MediaSmith_Smoke_Spy_Provider extends MediaSmith_Provider_Mock {
+	public static $ctx = array();
+	public function describe_image( $file, array $context ) {
+		self::$ctx = $context;
+		return parent::describe_image( $file, $context );
+	}
+}
+add_filter( 'mediasmith_locale', function () { return 'de_DE'; } );
+update_post_meta( $parent, 'rank_math_focus_keyword', 'kuechenrenovierung,kueche' );
+MediaSmith_AI::set_provider( new MediaSmith_Smoke_Spy_Provider() );
+delete_post_meta( $eid2, '_mediasmith_suggestion' );
+MediaSmith_Provider_Mock::$calls = 0;
+MediaSmith_AI::describe_attachment( $eid2 );
+$ctx = MediaSmith_Smoke_Spy_Provider::$ctx;
+$check( false !== strpos( $ctx['language'], 'de_DE' ) && 'kuechenrenovierung' === $ctx['focus_keyword'] && 'Smoke Test Kitchen Remodel' === $ctx['parent_title'], 'context: language, first focus keyword, parent title' );
+MediaSmith_AI::describe_attachment( $eid2 );
+$check( 1 === MediaSmith_Provider_Mock::$calls, 'second describe served from cache' );
+MediaSmith_Settings::set( 'model', 'grok-4.3' );
+MediaSmith_AI::describe_attachment( $eid2 );
+$check( 2 === MediaSmith_Provider_Mock::$calls, 'model change invalidates cache' );
+MediaSmith_Settings::set( 'analysis_max', 512 );
+MediaSmith_AI::describe_attachment( $eid2 );
+$check( 3 === MediaSmith_Provider_Mock::$calls, 'analysis size change invalidates cache' );
+MediaSmith_Settings::set( 'model', 'grok-4.7' );
+MediaSmith_Settings::set( 'analysis_max', 768 );
+remove_all_filters( 'mediasmith_locale' );
+delete_post_meta( $parent, 'rank_math_focus_keyword' );
+MediaSmith_AI::set_provider( null );
+$check( null === MediaSmith_AI::cached_suggestion( $eid2 ), 'stale suggestion not reused after settings change' );
+
+// Messy filter: one SQL query, same answer as the slow per-image scan.
+$slow = array();
+foreach ( get_posts( array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'posts_per_page' => -1, 'fields' => 'ids', 'orderby' => 'ID', 'order' => 'DESC' ) ) as $aid ) {
+	if ( ! MediaSmith_Paths::is_raster( $aid ) || MediaSmith_Settings::is_excluded( $aid ) ) {
+		continue;
+	}
+	$info = MediaSmith_Renamer::files( $aid );
+	if ( MediaSmith_Filename::needs_rename( $info['original'] ) ) {
+		$slow[] = (int) $aid;
+	}
+}
+$fast = MediaSmith_Admin::messy_ids();
+sort( $slow );
+sort( $fast );
+$check( $slow === $fast, 'messy SQL matches per-image scan (' . count( $fast ) . ' images)' );
+$q0 = $wpdb->num_queries;
+MediaSmith_Admin::messy_ids();
+$check( 1 === $wpdb->num_queries - $q0, 'messy filter uses one query' );
+
+// Reference scan uses full paths: a same-named file in another folder is not touched.
+$ltmp = wp_tempnam( 'l.png' );
+$lim  = imagecreatetruecolor( 300, 200 );
+imagepng( $lim, $ltmp );
+$lid       = media_handle_sideload( array( 'name' => 'IMG_1.png', 'tmp_name' => $ltmp ), $parent );
+$lname     = basename( get_attached_file( $lid ) );
+$other     = wp_insert_post( array( 'post_title' => 'Other folder', 'post_status' => 'publish', 'post_content' => '<img src="/wp-content/uploads/1999/01/' . $lname . '">' ) );
+$lr        = MediaSmith_Renamer::rename( $lid, true );
+$lt        = MediaSmith_DB::get_log( $lr['log_id'] )->data['touched'];
+$touched_other = false;
+foreach ( $lt as $t ) {
+	$touched_other = $touched_other || ( 'post' === $t['type'] && $other === $t['id'] );
+}
+$check( ! is_wp_error( $lr ) && ! $touched_other && false !== strpos( get_post_field( 'post_content', $other ), '1999/01/' . $lname ), 'same basename in another folder untouched' );
+MediaSmith_Renamer::revert( $lr['log_id'] );
+wp_delete_post( $other, true );
 
 delete_option( 'smoke_test_widget_opt' );
 WP_CLI::log( $fails ? "$fails FAILED" : 'ALL PASSED' );

@@ -41,7 +41,14 @@ class MediaSmith_AI {
 		if ( 'mock' === $name ) {
 			$provider = new MediaSmith_Provider_Mock();
 		} else {
-			$provider = new MediaSmith_Provider_XAI( MediaSmith_Settings::api_key(), MediaSmith_Settings::get( 'model' ) );
+			$provider = new MediaSmith_Provider_XAI(
+				MediaSmith_Settings::api_key(),
+				MediaSmith_Settings::get( 'model' ),
+				array(
+					'detail'    => MediaSmith_Settings::get( 'detail' ),
+					'reasoning' => MediaSmith_Settings::get( 'reasoning' ),
+				)
+			);
 		}
 		return apply_filters( 'mediasmith_provider', $provider );
 	}
@@ -103,8 +110,9 @@ class MediaSmith_AI {
 			return $consent;
 		}
 
-		$cached = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
-		if ( is_array( $cached ) && ! empty( $cached['alt'] ) && isset( $cached['file'] ) && basename( (string) get_attached_file( $attachment_id ) ) === $cached['file'] ) {
+		$cache_key = self::cache_key( $attachment_id );
+		$cached    = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
+		if ( is_array( $cached ) && ! empty( $cached['alt'] ) && isset( $cached['file'], $cached['key'] ) && basename( (string) get_attached_file( $attachment_id ) ) === $cached['file'] && $cache_key === $cached['key'] ) {
 			return $cached;
 		}
 
@@ -129,9 +137,11 @@ class MediaSmith_AI {
 		$result = self::provider()->describe_image(
 			$copy,
 			array(
-				'site_name'    => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
-				'site_context' => (string) MediaSmith_Settings::get( 'site_context' ),
-				'parent_title' => $parent ? get_the_title( $parent ) : '',
+				'site_name'     => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
+				'site_context'  => (string) MediaSmith_Settings::get( 'site_context' ),
+				'parent_title'  => $parent ? wp_strip_all_tags( get_the_title( $parent ) ) : '',
+				'focus_keyword' => $parent ? self::focus_keyword( $parent ) : '',
+				'language'      => self::language(),
 			)
 		);
 		wp_delete_file( $copy );
@@ -140,8 +150,23 @@ class MediaSmith_AI {
 		}
 		$clean         = self::clean( $result );
 		$clean['file'] = basename( (string) get_attached_file( $attachment_id ) );
+		$clean['key']  = $cache_key;
 		update_post_meta( $attachment_id, '_mediasmith_suggestion', $clean );
 		return $clean;
+	}
+
+	/**
+	 * A fresh cached suggestion, without calling the API.
+	 *
+	 * @param int $attachment_id Attachment.
+	 * @return array|null
+	 */
+	public static function cached_suggestion( $attachment_id ) {
+		$cached = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
+		if ( is_array( $cached ) && ! empty( $cached['alt'] ) && isset( $cached['file'], $cached['key'] ) && basename( (string) get_attached_file( $attachment_id ) ) === $cached['file'] && self::cache_key( $attachment_id ) === $cached['key'] ) {
+			return $cached;
+		}
+		return null;
 	}
 
 	/**
@@ -172,7 +197,64 @@ class MediaSmith_AI {
 	 * @return int
 	 */
 	public static function analysis_max() {
-		return max( 256, min( 2048, (int) apply_filters( 'mediasmith_analysis_max', 768 ) ) );
+		$max = (int) MediaSmith_Settings::get( 'analysis_max' );
+		return max( 256, min( 2048, (int) apply_filters( 'mediasmith_analysis_max', $max ? $max : 768 ) ) );
+	}
+
+	/**
+	 * Suggestion cache key: changes with the model, prompt version and image settings.
+	 *
+	 * @param int $attachment_id Attachment.
+	 * @return string
+	 */
+	public static function cache_key( $attachment_id ) {
+		return md5(
+			implode(
+				'|',
+				array(
+					self::is_mock() ? 'mock' : 'xai',
+					(string) MediaSmith_Settings::get( 'model' ),
+					MediaSmith_Provider_XAI::PROMPT_VERSION,
+					self::analysis_max(),
+					(string) MediaSmith_Settings::get( 'detail' ),
+					self::language(),
+					(string) MediaSmith_Settings::get( 'site_context' ),
+					(string) wp_get_post_parent_id( $attachment_id ),
+				)
+			)
+		);
+	}
+
+	/**
+	 * Site language as a readable name, e.g. "German (Germany)".
+	 *
+	 * @return string Empty for US English (the default).
+	 */
+	public static function language() {
+		$locale = (string) apply_filters( 'mediasmith_locale', determine_locale() );
+		if ( '' === $locale || 'en_US' === $locale ) {
+			return '';
+		}
+		$name = '';
+		if ( class_exists( 'Locale' ) ) {
+			$name = (string) Locale::getDisplayName( $locale, 'en' );
+		}
+		return ( '' !== $name && $name !== $locale ) ? $name . ' [' . $locale . ']' : 'the language of the locale ' . $locale;
+	}
+
+	/**
+	 * Focus keyword of a post from Rank Math or Yoast SEO.
+	 *
+	 * @param int $post_id Post.
+	 * @return string
+	 */
+	public static function focus_keyword( $post_id ) {
+		$kw = (string) get_post_meta( $post_id, 'rank_math_focus_keyword', true );
+		if ( '' === $kw ) {
+			$kw = (string) get_post_meta( $post_id, '_yoast_wpseo_focuskw', true );
+		}
+		$kw = trim( strtok( $kw, ',' ) );
+		return (string) apply_filters( 'mediasmith_focus_keyword', mb_substr( wp_strip_all_tags( $kw ), 0, 80 ), $post_id );
 	}
 
 	/**
@@ -300,8 +382,10 @@ class MediaSmith_AI {
 			wp_strip_all_tags( get_the_title( $post ) ),
 			$text,
 			array(
-				'site_name'    => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
-				'site_context' => (string) MediaSmith_Settings::get( 'site_context' ),
+				'site_name'     => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
+				'site_context'  => (string) MediaSmith_Settings::get( 'site_context' ),
+				'focus_keyword' => self::focus_keyword( $post->ID ),
+				'language'      => self::language(),
 			)
 		);
 		if ( is_wp_error( $result ) ) {

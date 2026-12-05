@@ -15,6 +15,11 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 	const ENDPOINT = 'https://api.x.ai/v1/chat/completions';
 
 	/**
+	 * Bump when prompts change, so cached suggestions are refreshed.
+	 */
+	const PROMPT_VERSION = '2';
+
+	/**
 	 * API key.
 	 *
 	 * @var string
@@ -29,14 +34,88 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 	private $model;
 
 	/**
+	 * Image detail level: low or high.
+	 *
+	 * @var string
+	 */
+	private $detail;
+
+	/**
+	 * Reasoning effort, or '' to let the API decide.
+	 *
+	 * @var string
+	 */
+	private $reasoning;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param string $key   API key.
 	 * @param string $model Model.
+	 * @param array  $opts  detail (low|high), reasoning (auto|none|low|medium|high).
 	 */
-	public function __construct( $key, $model ) {
-		$this->key   = (string) $key;
-		$this->model = (string) $model;
+	public function __construct( $key, $model, array $opts = array() ) {
+		$this->key       = (string) $key;
+		$this->model     = (string) $model;
+		$this->detail    = isset( $opts['detail'] ) && 'high' === $opts['detail'] ? 'high' : 'low';
+		$this->reasoning = self::reasoning_for( $this->model, isset( $opts['reasoning'] ) ? (string) $opts['reasoning'] : 'auto' );
+	}
+
+	/**
+	 * Models offered in the settings (all accept image input; prices from docs.x.ai).
+	 *
+	 * @return array model => label
+	 */
+	public static function models() {
+		return (array) apply_filters(
+			'mediasmith_models',
+			array(
+				'grok-4.7' => __( 'grok-4.7 (most capable, about $0.004 per image)', 'mediasmith' ),
+				'grok-4.3' => __( 'grok-4.3 (cheaper, about $0.001 per image)', 'mediasmith' ),
+			)
+		);
+	}
+
+	/**
+	 * Reasoning effort to send. "auto" picks the lowest the model supports:
+	 * grok-4.3 accepts none; grok-4.7 starts at low.
+	 *
+	 * @param string $model  Model.
+	 * @param string $choice Setting.
+	 * @return string Empty to omit the parameter.
+	 */
+	public static function reasoning_for( $model, $choice ) {
+		if ( in_array( $choice, array( 'none', 'low', 'medium', 'high' ), true ) ) {
+			if ( 'none' === $choice && 0 === strpos( $model, 'grok-4.7' ) ) {
+				return 'low';
+			}
+			return $choice;
+		}
+		if ( 0 === strpos( $model, 'grok-4.3' ) ) {
+			return 'none';
+		}
+		if ( 0 === strpos( $model, 'grok-4.7' ) || 0 === strpos( $model, 'grok-4.6' ) || 0 === strpos( $model, 'grok-4.5' ) ) {
+			return 'low';
+		}
+		return '';
+	}
+
+	/**
+	 * JSON schema for image metadata (structured output).
+	 *
+	 * @return array
+	 */
+	public static function image_schema() {
+		$props = array();
+		foreach ( array( 'alt', 'title', 'caption', 'description', 'filename' ) as $key ) {
+			$props[ $key ] = array( 'type' => 'string' );
+		}
+		return array(
+			'type'                 => 'object',
+			'properties'           => $props,
+			'required'             => array_keys( $props ),
+			'additionalProperties' => false,
+		);
 	}
 
 	/**
@@ -73,7 +152,7 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 			return new WP_Error( 'mediasmith_unreadable', __( 'Image file could not be read.', 'mediasmith' ) );
 		}
 
-		$prompt  = "Return only a JSON object with these keys:\n"
+		$prompt  = "Return a JSON object with these keys:\n"
 			. "alt: alt text under 125 characters, specific and concise.\n"
 			. "title: a short human title, 3 to 8 words.\n"
 			. "caption: one short sentence.\n"
@@ -96,7 +175,7 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 							'type'      => 'image_url',
 							'image_url' => array(
 								'url'    => 'data:' . $mime . ';base64,' . base64_encode( $data ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
-								'detail' => 'low',
+								'detail' => $this->detail,
 							),
 						),
 						array(
@@ -107,8 +186,24 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 				),
 			),
 		);
+		if ( ! get_transient( 'mediasmith_no_schema_' . md5( $this->model ) ) ) {
+			$body['response_format'] = array(
+				'type'        => 'json_schema',
+				'json_schema' => array(
+					'name'   => 'image_metadata',
+					'strict' => true,
+					'schema' => self::image_schema(),
+				),
+			);
+		}
 
-		$text = $this->request( $body );
+		$text = $this->request( $body, 'describe' );
+		if ( is_wp_error( $text ) && isset( $body['response_format'] ) && 'mediasmith_api' === $text->get_error_code() && preg_match( '/response_format|json_schema|schema/i', $text->get_error_message() ) ) {
+			// Structured output not accepted for this model: fall back to plain JSON instructions.
+			set_transient( 'mediasmith_no_schema_' . md5( $this->model ), 1, DAY_IN_SECONDS );
+			unset( $body['response_format'] );
+			$text = $this->request( $body, 'describe' );
+		}
 		if ( is_wp_error( $text ) ) {
 			return $text;
 		}
@@ -146,7 +241,7 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 				),
 			),
 		);
-		return $this->request( $body );
+		return $this->request( $body, 'meta' );
 	}
 
 	/**
@@ -166,21 +261,31 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 		if ( ! empty( $context['parent_title'] ) ) {
 			$lines .= 'Used on the page: ' . $context['parent_title'] . "\n";
 		}
+		if ( ! empty( $context['focus_keyword'] ) ) {
+			$lines .= 'Page focus keyword: ' . $context['focus_keyword'] . " (use it naturally only if it truly fits what is visible).\n";
+		}
+		if ( ! empty( $context['language'] ) ) {
+			$lines .= 'Write every value in ' . $context['language'] . ". The filename must stay lowercase ASCII words joined by hyphens.\n";
+		}
 		return $lines;
 	}
 
 	/**
 	 * POST to the API. Errors never include the key or request headers.
 	 *
-	 * @param array $body Request body.
+	 * @param array  $body Request body.
+	 * @param string $kind describe|meta (for the usage log).
 	 * @return string|WP_Error Assistant message text.
 	 */
-	private function request( array $body ) {
+	private function request( array $body, $kind = 'describe' ) {
 		if ( '' === $this->key ) {
 			return new WP_Error( 'mediasmith_no_key', __( 'No xAI API key is configured.', 'mediasmith' ) );
 		}
 		if ( ! MediaSmith_Settings::has_consent() ) {
 			return new WP_Error( 'mediasmith_consent', __( 'Nothing was sent: turn on "Send images to xAI" under Media > MediaSmith > Settings first.', 'mediasmith' ) );
+		}
+		if ( '' !== $this->reasoning ) {
+			$body['reasoning_effort'] = $this->reasoning;
 		}
 		$attempts = max( 1, (int) apply_filters( 'mediasmith_retry_attempts', 3 ) );
 		for ( $attempt = 1; $attempt <= $attempts; $attempt++ ) {
@@ -224,6 +329,9 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 			}
 			/* translators: 1: HTTP status code, 2: error message from the API. */
 			return new WP_Error( $err, sprintf( __( 'xAI API error %1$d: %2$s', 'mediasmith' ), $code, wp_strip_all_tags( (string) $msg ) ), array( 'retry_after' => $retry_after ) );
+		}
+		if ( isset( $data['usage'] ) && is_array( $data['usage'] ) ) {
+			MediaSmith_Usage::record( $this->model, $kind, $data['usage'] );
 		}
 		if ( empty( $data['choices'][0]['message']['content'] ) ) {
 			return new WP_Error( 'mediasmith_bad_response', __( 'The AI returned an empty response.', 'mediasmith' ) );

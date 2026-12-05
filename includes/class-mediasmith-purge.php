@@ -107,10 +107,10 @@ class MediaSmith_Purge {
 
 		if ( self::litespeed_active() ) {
 			foreach ( $post_ids as $pid ) {
-				do_action( 'litespeed_purge_post', (int) $pid );
+				do_action( 'litespeed_purge_post', (int) $pid ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed Cache API.
 			}
 			foreach ( $urls as $url ) {
-				do_action( 'litespeed_purge_url', $url );
+				do_action( 'litespeed_purge_url', $url ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed Cache API.
 			}
 			$status['litespeed'] = true;
 		}

@@ -22,6 +22,9 @@ MediaSmith tidies your Media Library.
 * **Meta descriptions** for posts and pages, saved to Rank Math, Yoast SEO, or MediaSmith's own tag.
 * **Privacy mode** for medical, legal and other sensitive sites: nothing is sent to the API, and files and alt text use your templates (for example "Patient result, view 3").
 * **Gentle background queue** for large libraries, in small, spaced-out batches (Action Scheduler when available, WP-Cron otherwise).
+* **Inline buttons** to generate alt text, rename or exclude an image from the Media Library, the Media modal and the edit screen. Editors can generate alt text; renames stay with administrators.
+* **Cache purge** after renames: LiteSpeed Cache automatically, Cloudflare by URL with a zone-scoped token, and a hook for others.
+* **Usage tab** with real token counts and cost per image.
 * **WP-CLI**: `wp mediasmith alt|rename|meta|run|undo|log|queue|recover|consent`.
 
 Renames are limited to JPEG, PNG, GIF, WebP and AVIF files inside the uploads folder. SVG, PDF and other files are never renamed, and neither are files served from offload plugins such as WP Offload Media or Media Cloud.
@@ -86,7 +89,7 @@ No. The instructions sent with every image tell the model to describe objects an
 
 = What does it cost? =
 
-You pay xAI directly for API usage. Images are downscaled before sending to keep the cost per image low.
+You pay xAI directly for API usage. Images are sent as a small 768-pixel copy with low detail. On real photos that came to about $0.0036 per image with grok-4.7 and about $0.0009 per image with grok-4.3 (December 2026 prices). The Usage tab shows your real token counts and cost.
 
 = What happens when I delete the plugin? =
 
@@ -98,9 +101,13 @@ By default the redirects and undo log are kept, so old URLs keep redirecting if 
 2. Library after renaming, with undo buttons.
 3. Background queue with progress.
 4. Undo log.
-5. Settings, including the consent switch and privacy mode.
+5. Settings, including the consent switch, model and privacy mode.
 6. Privacy mode on.
 7. Exclude an image from the media edit screen.
+8. Inline actions in the Media Library list.
+9. Inline actions on the attachment edit screen.
+10. Inline actions in the Media modal.
+11. Usage and cost per image.
 
 == Changelog ==
 

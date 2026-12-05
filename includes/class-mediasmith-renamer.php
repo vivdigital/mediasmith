@@ -332,14 +332,14 @@ class MediaSmith_Renamer {
 		self::step( 'meta_updated', $attachment_id, $log_id );
 
 		// 3. References.
-		$pairs   = array();
-		$needles = array();
+		$pairs = array();
 		foreach ( $paths as $p ) {
-			$pairs     = array_merge( $pairs, MediaSmith_References::pairs_for( $p[0], $p[1] ) );
-			$needles[] = basename( $p[0] );
-			$needles[] = rawurlencode( basename( $p[0] ) );
+			$pairs = array_merge( $pairs, MediaSmith_References::pairs_for( $p[0], $p[1] ) );
 		}
-		$refs = MediaSmith_References::replace( $pairs, $needles );
+		// Search for the full upload paths (plain, JSON-escaped and URL-encoded), never bare
+		// basenames, so short names like logo.png cannot over-match.
+		$needles = array_keys( $pairs );
+		$refs    = MediaSmith_References::replace( $pairs, $needles );
 		self::step( 'references_updated', $attachment_id, $log_id );
 
 		$suggestion = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
@@ -441,13 +441,11 @@ class MediaSmith_Renamer {
 		}
 
 		// We do not know which rows were touched before the crash, so search for the new names.
-		$pairs   = array();
-		$needles = array();
+		$pairs = array();
 		foreach ( (array) $data['paths'] as $p ) {
-			$pairs     = array_merge( $pairs, MediaSmith_References::pairs_for( $p[1], $p[0] ) );
-			$needles[] = basename( $p[1] );
-			$needles[] = rawurlencode( basename( $p[1] ) );
+			$pairs = array_merge( $pairs, MediaSmith_References::pairs_for( $p[1], $p[0] ) );
 		}
+		$needles = array_keys( $pairs );
 		MediaSmith_References::replace( $pairs, $needles );
 		MediaSmith_Redirects::remove_for_log( (int) $log_id, (array) $data['paths'] );
 

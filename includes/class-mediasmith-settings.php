@@ -39,6 +39,9 @@ class MediaSmith_Settings {
 			'site_context'        => '',
 			'delete_on_uninstall' => 0,
 			'cf_zone'             => '',
+			'analysis_max'        => 768,
+			'detail'              => 'low',
+			'reasoning'           => 'auto',
 		);
 	}
 
@@ -101,7 +104,10 @@ class MediaSmith_Settings {
 		$out['batch_delay']     = isset( $input['batch_delay'] ) ? max( 10, min( 3600, absint( $input['batch_delay'] ) ) ) : $out['batch_delay'];
 		$out['max_slug_length'] = isset( $input['max_slug_length'] ) ? max( 20, min( 100, absint( $input['max_slug_length'] ) ) ) : $out['max_slug_length'];
 
-		$out['cf_zone'] = isset( $input['cf_zone'] ) ? substr( preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $input['cf_zone'] ) ), 0, 32 ) : '';
+		$out['analysis_max'] = isset( $input['analysis_max'] ) ? max( 256, min( 2048, absint( $input['analysis_max'] ) ) ) : $out['analysis_max'];
+		$out['detail']       = isset( $input['detail'] ) && 'high' === $input['detail'] ? 'high' : 'low';
+		$out['reasoning']    = isset( $input['reasoning'] ) && in_array( $input['reasoning'], array( 'auto', 'none', 'low', 'medium', 'high' ), true ) ? $input['reasoning'] : 'auto';
+		$out['cf_zone']      = isset( $input['cf_zone'] ) ? substr( preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $input['cf_zone'] ) ), 0, 32 ) : '';
 		if ( isset( $input['cf_token'] ) ) {
 			$token = trim( sanitize_text_field( wp_unslash( $input['cf_token'] ) ) );
 			if ( '' !== $token ) {

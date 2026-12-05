@@ -26,6 +26,7 @@ class MediaSmith_Admin {
 		add_action( 'admin_post_mediasmith_bulk', array( __CLASS__, 'handle_bulk' ) );
 		add_action( 'admin_post_mediasmith_undo', array( __CLASS__, 'handle_undo' ) );
 		add_action( 'admin_post_mediasmith_queue', array( __CLASS__, 'handle_queue_control' ) );
+		add_action( 'admin_post_mediasmith_usage_reset', array( __CLASS__, 'handle_usage_reset' ) );
 		add_filter( 'bulk_actions-upload', array( __CLASS__, 'library_bulk_actions' ) );
 		add_filter( 'handle_bulk_actions-upload', array( __CLASS__, 'library_bulk_handler' ), 10, 3 );
 		add_action( 'admin_notices', array( __CLASS__, 'notices' ) );
@@ -142,6 +143,7 @@ class MediaSmith_Admin {
 			}
 		}
 		if ( $with_exclude ) {
+			// phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- an action name, not a query argument.
 			$actions[ $excluded ? 'include' : 'exclude' ] = $excluded ? __( 'Include in MediaSmith', 'mediasmith' ) : __( 'Exclude from MediaSmith', 'mediasmith' );
 		}
 		if ( ! $actions ) {
@@ -167,8 +169,14 @@ class MediaSmith_Admin {
 	 */
 	public static function row_actions( $actions, $post ) {
 		$html = self::action_buttons( $post->ID, true );
-		if ( '' !== $html ) {
-			$actions['mediasmith'] = $html;
+		if ( '' === $html ) {
+			return $actions;
+		}
+		// One row action per link, so WordPress separates them; the status goes on the last.
+		preg_match_all( '#<a [^>]*class="mediasmith-action"[^>]*>.*?</a>#', $html, $links );
+		preg_match( '#<span class="mediasmith-action-status".*?</span>#', $html, $status );
+		foreach ( $links[0] as $i => $link ) {
+			$actions[ 'mediasmith_' . $i ] = $link . ( count( $links[0] ) - 1 === $i && $status ? ' ' . $status[0] : '' );
 		}
 		return $actions;
 	}
@@ -511,19 +519,12 @@ class MediaSmith_Admin {
 		} elseif ( 'excluded' === $filter ) {
 			$args['meta_key'] = '_mediasmith_exclude'; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 		}
-		$ids = array_map( 'intval', get_posts( $args ) );
-
 		if ( 'messy' === $filter ) {
-			$ids = array_values(
-				array_filter(
-					$ids,
-					static function ( $id ) {
-						$info = MediaSmith_Renamer::files( $id );
-						return MediaSmith_Filename::needs_rename( $info['original'] );
-					}
-				)
-			);
+			$ids = self::messy_ids();
+		} else {
+			$ids = array_map( 'intval', get_posts( $args ) );
 		}
+
 		if ( in_array( $filter, array( 'missing_alt', 'messy' ), true ) ) {
 			$ids = array_values(
 				array_filter(
@@ -537,6 +538,30 @@ class MediaSmith_Admin {
 		$total = count( $ids );
 		if ( $limit > 0 ) {
 			$ids = array_slice( $ids, ( max( 1, $paged ) - 1 ) * $limit, $limit );
+		}
+		return $ids;
+	}
+
+	/**
+	 * Raster images with messy file names, found with one SQL query on the
+	 * attached file path (no per-image metadata loading). Excluded images are skipped.
+	 *
+	 * @return int[]
+	 */
+	public static function messy_ids() {
+		global $wpdb;
+		$mimes = MediaSmith_Paths::raster_mimes();
+		$in    = implode( ', ', array_fill( 0, count( $mimes ), '%s' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in holds only %s placeholders.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, f.meta_value AS file FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} f ON f.post_id = p.ID AND f.meta_key = '_wp_attached_file' LEFT JOIN {$wpdb->postmeta} x ON x.post_id = p.ID AND x.meta_key = '_mediasmith_exclude' WHERE p.post_type = 'attachment' AND p.post_mime_type IN ( {$in} ) AND x.meta_id IS NULL ORDER BY p.ID DESC", $mimes ) );
+		$ids  = array();
+		foreach ( (array) $rows as $row ) {
+			$base = basename( (string) $row->file );
+			$ext  = pathinfo( $base, PATHINFO_EXTENSION );
+			$stem = preg_replace( '/-(scaled|rotated)$/', '', pathinfo( $base, PATHINFO_FILENAME ) );
+			if ( MediaSmith_Filename::needs_rename( $stem . ( '' !== $ext ? '.' . $ext : '' ) ) ) {
+				$ids[] = (int) $row->ID;
+			}
 		}
 		return $ids;
 	}
@@ -586,6 +611,7 @@ class MediaSmith_Admin {
 		);
 		if ( MediaSmith_Plugin::current_user_can() ) {
 			$tabs['log']      = __( 'Undo log', 'mediasmith' );
+			$tabs['usage']    = __( 'Usage', 'mediasmith' );
 			$tabs['settings'] = __( 'Settings', 'mediasmith' );
 		}
 		if ( ! isset( $tabs[ $tab ] ) ) {
@@ -769,7 +795,7 @@ class MediaSmith_Admin {
 			$proposed = '<em>' . esc_html__( 'Excluded', 'mediasmith' ) . '</em>';
 		} elseif ( ! MediaSmith_Filename::needs_rename( $info['original'] ) ) {
 			$proposed = '<span class="mediasmith-muted">' . esc_html__( 'Looks good', 'mediasmith' ) . '</span>';
-		} elseif ( MediaSmith_Settings::privacy_mode() || ( is_array( $sugg ) && isset( $sugg['file'] ) && $sugg['file'] === $info['main'] ) ) {
+		} elseif ( MediaSmith_Settings::privacy_mode() || null !== MediaSmith_AI::cached_suggestion( $id ) ) {
 			$plan     = MediaSmith_Renamer::plan( $id );
 			$proposed = is_wp_error( $plan ) ? esc_html( $plan->get_error_message() ) : '<code>' . esc_html( $plan['new_name'] ) . '</code>';
 		} else {
@@ -900,6 +926,94 @@ class MediaSmith_Admin {
 	}
 
 	/**
+	 * Reset the usage log.
+	 */
+	public static function handle_usage_reset() {
+		if ( ! MediaSmith_Plugin::current_user_can() ) {
+			wp_die( esc_html__( 'You do not have permission to do that.', 'mediasmith' ), 403 );
+		}
+		check_admin_referer( 'mediasmith_usage_reset' );
+		MediaSmith_Usage::reset();
+		self::flash( __( 'Usage log cleared.', 'mediasmith' ) );
+		wp_safe_redirect( self::url( array( 'tab' => 'usage' ) ) );
+		exit;
+	}
+
+	/**
+	 * Usage tab: real token counts and cost from the API's usage data.
+	 */
+	private static function render_usage() {
+		$u      = MediaSmith_Usage::get();
+		$money  = static function ( $v ) {
+			return '$' . number_format_i18n( (float) $v, (float) $v < 0.1 ? 4 : 2 );
+		};
+		$images = isset( $u['kinds']['describe'] ) ? $u['kinds']['describe'] : array(
+			'calls' => 0,
+			'cost'  => 0,
+		);
+		$meta   = isset( $u['kinds']['meta'] ) ? $u['kinds']['meta'] : array(
+			'calls' => 0,
+			'cost'  => 0,
+		);
+		$total  = (float) $images['cost'] + (float) $meta['cost'];
+		echo '<p>' . esc_html(
+			sprintf(
+				/* translators: %s: date. */
+				__( 'Since %s. Costs come from the usage data xAI returns with each call.', 'mediasmith' ),
+				wp_date( get_option( 'date_format' ), (int) $u['since'] )
+			)
+		) . '</p>';
+		echo '<table class="widefat striped mediasmith-usage-summary"><tbody>';
+		echo '<tr><th>' . esc_html__( 'Images described', 'mediasmith' ) . '</th><td>' . (int) $images['calls'] . '</td><th>' . esc_html__( 'Cost per image', 'mediasmith' ) . '</th><td>' . esc_html( $images['calls'] ? $money( $images['cost'] / $images['calls'] ) : '-' ) . '</td></tr>';
+		echo '<tr><th>' . esc_html__( 'Meta descriptions', 'mediasmith' ) . '</th><td>' . (int) $meta['calls'] . '</td><th>' . esc_html__( 'Total cost', 'mediasmith' ) . '</th><td>' . esc_html( $money( $total ) ) . '</td></tr>';
+		echo '</tbody></table>';
+
+		echo '<h2>' . esc_html__( 'By model', 'mediasmith' ) . '</h2><table class="wp-list-table widefat fixed striped"><thead><tr>';
+		foreach ( array( __( 'Model', 'mediasmith' ), __( 'Calls', 'mediasmith' ), __( 'Input tokens', 'mediasmith' ), __( 'Cached', 'mediasmith' ), __( 'Image tokens', 'mediasmith' ), __( 'Output tokens', 'mediasmith' ), __( 'Reasoning tokens', 'mediasmith' ), __( 'Cost', 'mediasmith' ) ) as $h ) {
+			echo '<th>' . esc_html( $h ) . '</th>';
+		}
+		echo '</tr></thead><tbody>';
+		if ( empty( $u['models'] ) ) {
+			echo '<tr><td colspan="8">' . esc_html__( 'No API calls yet.', 'mediasmith' ) . '</td></tr>';
+		}
+		foreach ( $u['models'] as $model => $m ) {
+			echo '<tr><td><code>' . esc_html( $model ) . '</code></td>';
+			foreach ( array( 'calls', 'prompt', 'cached', 'image', 'completion', 'reasoning' ) as $k ) {
+				echo '<td>' . esc_html( number_format_i18n( isset( $m[ $k ] ) ? (int) $m[ $k ] : 0 ) ) . '</td>';
+			}
+			echo '<td>' . esc_html( $money( isset( $m['cost'] ) ? $m['cost'] : 0 ) ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+
+		echo '<h2>' . esc_html__( 'Recent calls', 'mediasmith' ) . '</h2><table class="wp-list-table widefat fixed striped"><thead><tr>';
+		foreach ( array( __( 'When', 'mediasmith' ), __( 'Type', 'mediasmith' ), __( 'Model', 'mediasmith' ), __( 'Input', 'mediasmith' ), __( 'Image', 'mediasmith' ), __( 'Output', 'mediasmith' ), __( 'Reasoning', 'mediasmith' ), __( 'Cost', 'mediasmith' ) ) as $h ) {
+			echo '<th>' . esc_html( $h ) . '</th>';
+		}
+		echo '</tr></thead><tbody>';
+		if ( empty( $u['recent'] ) ) {
+			echo '<tr><td colspan="8">' . esc_html__( 'No API calls yet.', 'mediasmith' ) . '</td></tr>';
+		}
+		foreach ( $u['recent'] as $r ) {
+			echo '<tr><td>' . esc_html( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $r['time'] ) ) . '</td><td>' . esc_html( 'meta' === $r['kind'] ? __( 'Meta description', 'mediasmith' ) : __( 'Image', 'mediasmith' ) ) . '</td><td><code>' . esc_html( $r['model'] ) . '</code></td>';
+			foreach ( array( 'prompt', 'image', 'completion', 'reasoning' ) as $k ) {
+				echo '<td>' . esc_html( number_format_i18n( (int) $r[ $k ] ) ) . '</td>';
+			}
+			echo '<td>' . esc_html( $money( $r['cost'] ) ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+		$status = MediaSmith_Queue::status();
+		if ( '' !== $status['last_error'] ) {
+			/* translators: %s: error message. */
+			echo '<p class="description">' . esc_html( sprintf( __( 'Last error: %s', 'mediasmith' ), $status['last_error'] ) ) . '</p>';
+		}
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="mediasmith-inline">';
+		wp_nonce_field( 'mediasmith_usage_reset' );
+		echo '<input type="hidden" name="action" value="mediasmith_usage_reset" />';
+		submit_button( __( 'Clear usage log', 'mediasmith' ), 'secondary', 'submit', false );
+		echo '</form>';
+	}
+
+	/**
 	 * Settings tab.
 	 */
 	private static function render_settings() {
@@ -924,7 +1038,33 @@ class MediaSmith_Admin {
 		}
 		echo '</td></tr>';
 
-		self::text_row( __( 'Model', 'mediasmith' ), 'model', $s['model'], __( 'A vision-capable Grok model.', 'mediasmith' ) );
+		$models = MediaSmith_Provider_XAI::models();
+		if ( ! isset( $models[ $s['model'] ] ) ) {
+			$models[ $s['model'] ] = $s['model'];
+		}
+		self::select_row( __( 'Model', 'mediasmith' ), 'model', $s['model'], $models, __( 'Both models read images. Estimates use real usage at 768 pixels with low detail; see the Usage tab for your actual cost.', 'mediasmith' ) );
+		self::select_row(
+			__( 'Reasoning', 'mediasmith' ),
+			'reasoning',
+			$s['reasoning'],
+			array(
+				'auto'   => __( 'Lowest the model allows (recommended)', 'mediasmith' ),
+				'low'    => __( 'Low', 'mediasmith' ),
+				'medium' => __( 'Medium', 'mediasmith' ),
+				'high'   => __( 'High (slower, costs more)', 'mediasmith' ),
+			),
+			__( 'Describing a photo needs little reasoning. Reasoning tokens are billed as output.', 'mediasmith' )
+		);
+		self::text_row( __( 'Analysis size (pixels)', 'mediasmith' ), 'analysis_max', $s['analysis_max'], __( 'Longest side of the copy sent to the API (256 to 2048). 768 is plenty for alt text.', 'mediasmith' ), 'number' );
+		self::select_row(
+			__( 'Image detail', 'mediasmith' ),
+			'detail',
+			$s['detail'],
+			array(
+				'low'  => __( 'Low (cheapest)', 'mediasmith' ),
+				'high' => __( 'High (reads small text better, more tokens)', 'mediasmith' ),
+			)
+		);
 		echo '<tr><th scope="row"><label for="ms-site_context">' . esc_html__( 'About this site', 'mediasmith' ) . '</label></th><td><textarea id="ms-site_context" class="large-text" rows="2" name="' . esc_attr( $opt ) . '[site_context]">' . esc_textarea( $s['site_context'] ) . '</textarea><p class="description">' . esc_html__( 'Optional one-line description of the business, so names and alt text use the right words.', 'mediasmith' ) . '</p></td></tr>';
 
 		$consent = MediaSmith_Settings::consent_info();
@@ -1023,6 +1163,28 @@ class MediaSmith_Admin {
 		$id = 'ms-' . $key;
 		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label></th><td>';
 		echo '<input type="' . esc_attr( $type ) . '" id="' . esc_attr( $id ) . '" class="' . ( 'number' === $type ? 'small-text' : 'regular-text' ) . '" name="' . esc_attr( MediaSmith_Settings::OPTION . '[' . $key . ']' ) . '" value="' . esc_attr( $value ) . '" />';
+		if ( $help ) {
+			echo '<p class="description">' . esc_html( $help ) . '</p>';
+		}
+		echo '</td></tr>';
+	}
+
+	/**
+	 * Select row.
+	 *
+	 * @param string $label   Label.
+	 * @param string $key     Key.
+	 * @param string $value   Current value.
+	 * @param array  $options value => label.
+	 * @param string $help    Help.
+	 */
+	private static function select_row( $label, $key, $value, array $options, $help = '' ) {
+		$id = 'ms-' . $key;
+		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label></th><td><select id="' . esc_attr( $id ) . '" name="' . esc_attr( MediaSmith_Settings::OPTION . '[' . $key . ']' ) . '">';
+		foreach ( $options as $v => $l ) {
+			echo '<option value="' . esc_attr( $v ) . '"' . selected( (string) $value, (string) $v, false ) . '>' . esc_html( $l ) . '</option>';
+		}
+		echo '</select>';
 		if ( $help ) {
 			echo '<p class="description">' . esc_html( $help ) . '</p>';
 		}

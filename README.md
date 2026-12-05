@@ -36,6 +36,15 @@ Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, rele
 - **Roles**: a `mediasmith_generate` capability (Administrators and Editors by default) allows alt text and previews. Renames, meta descriptions, the undo log and settings stay with `manage_options`.
 - **Rate limits**: API calls retry with exponential backoff on 429, 5xx and timeouts, honouring `Retry-After` (capped at 30 seconds). A rate-limited queue keeps its items and pauses instead of failing them.
 
+### Cost and quality
+- Images are sent as a **768-pixel copy with low detail** by default (both adjustable). Measured on real photos: **about $0.0036 per image on grok-4.7** and **about $0.0009 per image on grok-4.3** (Dec 2026 prices, 178 image tokens per photo).
+- A **Model** dropdown (grok-4.7 or the cheaper grok-4.3, both vision-capable) and a **Reasoning** setting that defaults to the lowest effort each model allows (reasoning tokens are billed as output).
+- A **Usage** tab with real token counts and cost from the `usage` data xAI returns with every call: images described, cost per image, totals per model and the last 50 calls.
+- Structured output (`response_format: json_schema`), with an automatic fallback to plain JSON if a model rejects it.
+- Alt text in the **site language**, with the page's **Rank Math or Yoast focus keyword** and the parent page title as context.
+- Suggestions are cached per model, prompt version and image settings, so switching models gives fresh results.
+- The *Messy filenames* filter is one SQL query, and the reference scan searches for full upload paths (never bare basenames), so big libraries and short names like `logo.png` stay fast and safe.
+
 ### Cache purge
 After every rename and undo, MediaSmith purges the old and new file URLs and every page whose content changed:
 - **LiteSpeed Cache** through its `litespeed_purge_url` and `litespeed_purge_post` hooks, when the plugin is active.
@@ -74,7 +83,7 @@ When it is on, MediaSmith sends a **downscaled copy** of each image you process 
    ```
    An environment variable named `MEDIASMITH_XAI_KEY` works too. The key is never displayed after saving and is never written to logs.
 3. Tick **Send images to xAI** to allow API calls. Nothing is sent before this.
-4. Optionally set the model (default `grok-4.7`, which accepts image input) and a one-line description of the business.
+4. Optionally pick the model (default `grok-4.7`; `grok-4.3` costs about a quarter as much) and add a one-line description of the business.
 5. On the **Library** tab, open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
 6. Every change appears in the **Undo log**. Undo buttons send a POST request with a nonce.
 
@@ -107,9 +116,11 @@ wp mediasmith consent [status|grant|revoke]  # consent to send images to xAI
 |---|---|
 | ![After rename](docs/screenshots/02-library-after-rename.png) | ![Queue](docs/screenshots/03-queue.png) |
 | ![Undo log](docs/screenshots/04-undo-log.png) | ![Exclude a single image](docs/screenshots/07-exclude-field.png) |
+| ![Inline actions in the list view](docs/screenshots/08-list-row-actions.png) | ![Inline actions on the edit screen](docs/screenshots/09-edit-screen-actions.png) |
+| ![Inline actions in the Media modal](docs/screenshots/10-media-modal-actions.png) | ![Usage and cost per image](docs/screenshots/11-usage.png) |
 
 ## Developers
-- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_generate_capability` (default `mediasmith_generate`), `mediasmith_generate_roles`, `mediasmith_retry_attempts`, `mediasmith_retry_delay`, `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints), `mediasmith_purge_urls` and `mediasmith_analysis_image` (the stripped copy about to be sent).
+- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_generate_capability` (default `mediasmith_generate`), `mediasmith_generate_roles`, `mediasmith_retry_attempts`, `mediasmith_retry_delay`, `mediasmith_models`, `mediasmith_model_prices`, `mediasmith_locale`, `mediasmith_focus_keyword`, `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints), `mediasmith_purge_urls` and `mediasmith_analysis_image` (the stripped copy about to be sent).
 - An offline mock provider is used for tests: `define( 'MEDIASMITH_PROVIDER', 'mock' );`.
 - To run the end-to-end smoke test on a **throwaway** site, use `wp eval-file wp-content/plugins/mediasmith/tests/smoke-test.php`.
 - To build a WordPress.org-ready zip (no tests, docs or dev files), run `bin/build-zip.sh` (output in `dist/`).
