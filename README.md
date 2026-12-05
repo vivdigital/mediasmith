@@ -77,6 +77,7 @@ wp mediasmith run --dry-run --limit=10    # rename, then alt text, in one pass
 wp mediasmith run --queue                 # same, through the background queue
 wp mediasmith log                         # recent changes with their undo IDs
 wp mediasmith undo 42                     # undo one change
+wp mediasmith undo --all                  # undo everything, newest first
 wp mediasmith queue [status|process|clear]
 ```
 

@@ -205,16 +205,41 @@ class MediaSmith_CLI {
 	}
 
 	/**
-	 * Undo a change by its log ID.
+	 * Undo a change by its log ID, or every change with --all.
 	 *
 	 * ## OPTIONS
 	 *
-	 * <log-id>
+	 * [<log-id>]
 	 * : Log entry ID (see `wp mediasmith log`).
 	 *
-	 * @param array $args Args.
+	 * [--all]
+	 * : Undo every change that has not been undone, newest first.
+	 *
+	 * @param array $args  Args.
+	 * @param array $assoc Assoc args.
 	 */
-	public function undo( $args ) {
+	public function undo( $args, $assoc = array() ) {
+		if ( isset( $assoc['all'] ) ) {
+			$done   = 0;
+			$failed = 0;
+			foreach ( MediaSmith_DB::recent_logs( 100000 ) as $row ) {
+				if ( (int) $row->reverted ) {
+					continue;
+				}
+				$res = 'rename' === $row->action ? MediaSmith_Renamer::revert( $row->id ) : MediaSmith_Metadata::revert( $row->id );
+				if ( is_wp_error( $res ) ) {
+					++$failed;
+					WP_CLI::warning( '#' . $row->id . ': ' . $res->get_error_message() );
+				} else {
+					++$done;
+				}
+			}
+			WP_CLI::success( sprintf( '%d undone, %d failed.', $done, $failed ) );
+			return;
+		}
+		if ( empty( $args[0] ) ) {
+			WP_CLI::error( 'Give a log ID or use --all.' );
+		}
 		$log = MediaSmith_DB::get_log( absint( $args[0] ) );
 		if ( ! $log ) {
 			WP_CLI::error( 'Log entry not found.' );
