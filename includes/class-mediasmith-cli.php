@@ -223,7 +223,7 @@ class MediaSmith_CLI {
 			$done   = 0;
 			$failed = 0;
 			foreach ( MediaSmith_DB::recent_logs( 100000 ) as $row ) {
-				if ( (int) $row->reverted ) {
+				if ( (int) $row->reverted || 'pending' === $row->status ) {
 					continue;
 				}
 				$res = 'rename' === $row->action ? MediaSmith_Renamer::revert( $row->id ) : MediaSmith_Metadata::revert( $row->id );
@@ -269,7 +269,72 @@ class MediaSmith_CLI {
 			},
 			MediaSmith_DB::recent_logs( isset( $assoc['limit'] ) ? absint( $assoc['limit'] ) : 20 )
 		);
-		$this->table( $rows, array( 'id', 'object_id', 'action', 'summary', 'created', 'reverted' ) );
+		$this->table( $rows, array( 'id', 'object_id', 'action', 'summary', 'created', 'reverted', 'status' ) );
+	}
+
+	/**
+	 * Put back renames that were interrupted part-way (PHP fatal, timeout, restart).
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--force]
+	 * : Also recover entries younger than 10 minutes (only when nothing else is running).
+	 *
+	 * [--dry-run]
+	 * : List interrupted renames without changing anything.
+	 *
+	 * @param array $args  Args.
+	 * @param array $assoc Assoc args.
+	 */
+	public function recover( $args, $assoc ) {
+		$age     = isset( $assoc['force'] ) ? 0 : 600;
+		$pending = MediaSmith_DB::pending_logs( $age );
+		if ( ! $pending ) {
+			WP_CLI::success( 'No interrupted renames.' );
+			return;
+		}
+		foreach ( $pending as $log ) {
+			WP_CLI::log( sprintf( '#%d (attachment %d): %s', $log->id, $log->object_id, $log->summary ) );
+		}
+		if ( isset( $assoc['dry-run'] ) ) {
+			return;
+		}
+		$res = MediaSmith_Renamer::recover_all( $age );
+		foreach ( $res['failed'] as $f ) {
+			WP_CLI::warning( $f );
+		}
+		WP_CLI::success( sprintf( '%d recovered, %d with problems.', $res['recovered'], count( $res['failed'] ) ) );
+	}
+
+	/**
+	 * Show, grant or withdraw consent to send images and page text to xAI.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [<action>]
+	 * : status (default), grant or revoke.
+	 *
+	 * [--user=<id>]
+	 * : User recorded as agreeing (grant). Default: the --user global or 0.
+	 *
+	 * @param array $args  Args.
+	 * @param array $assoc Assoc args.
+	 */
+	public function consent( $args, $assoc ) {
+		$action = isset( $args[0] ) ? $args[0] : 'status';
+		if ( 'grant' === $action ) {
+			MediaSmith_Settings::grant_consent( isset( $assoc['user'] ) ? absint( $assoc['user'] ) : get_current_user_id() );
+		} elseif ( 'revoke' === $action ) {
+			delete_option( MediaSmith_Settings::CONSENT );
+		}
+		$info = MediaSmith_Settings::consent_info();
+		if ( defined( 'MEDIASMITH_XAI_CONSENT' ) ) {
+			WP_CLI::log( 'Set by MEDIASMITH_XAI_CONSENT: ' . ( MEDIASMITH_XAI_CONSENT ? 'allowed' : 'blocked' ) );
+		} elseif ( $info ) {
+			WP_CLI::log( sprintf( 'Consent given %s UTC by user %d.', gmdate( 'Y-m-d H:i', (int) $info['time'] ), (int) $info['user'] ) );
+		} else {
+			WP_CLI::log( 'No consent: nothing is sent to xAI.' );
+		}
 	}
 
 	/**

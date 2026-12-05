@@ -16,8 +16,6 @@ class MediaSmith_Plugin {
 	 * Wire up hooks.
 	 */
 	public static function init() {
-		load_plugin_textdomain( 'mediasmith', false, dirname( plugin_basename( MEDIASMITH_FILE ) ) . '/languages' );
-
 		MediaSmith_DB::maybe_upgrade();
 		MediaSmith_Redirects::init();
 		MediaSmith_Queue::init();

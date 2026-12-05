@@ -9,6 +9,8 @@
 
 // phpcs:ignoreFile
 
+defined( 'ABSPATH' ) || exit;
+
 if ( ! defined( 'MEDIASMITH_PROVIDER' ) || 'mock' !== MEDIASMITH_PROVIDER ) {
 	WP_CLI::error( 'Set MEDIASMITH_PROVIDER to mock first.' );
 }
@@ -134,6 +136,219 @@ MediaSmith_Settings::set( 'privacy_mode', 0 );
 update_post_meta( $sid, '_mediasmith_exclude', 1 );
 $e = MediaSmith_Renamer::rename( $sid, true );
 $check( is_wp_error( $e ) && 'mediasmith_excluded' === $e->get_error_code(), 'excluded image skipped' );
+
+
+// ---- Group A: safety ------------------------------------------------------
+
+$admin = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
+wp_set_current_user( $admin ? $admin[0]->ID : 1 );
+$throw_redirect = function ( $loc ) {
+	throw new Exception( 'redirect:' . $loc );
+};
+$throw_die = function () {
+	return function ( $message, $title = '', $args = array() ) {
+		$code = is_array( $args ) && isset( $args['response'] ) ? $args['response'] : 0;
+		throw new Exception( 'die:' . $code );
+	};
+};
+
+// Non-raster files are never renamed.
+$svg_path = $up['path'] . '/Logo File ' . wp_rand( 1000, 9999 ) . '.svg';
+file_put_contents( $svg_path, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' );
+$svg = wp_insert_attachment( array( 'post_title' => 'svg', 'post_mime_type' => 'image/svg+xml', 'post_status' => 'inherit' ), $svg_path );
+$r   = MediaSmith_Renamer::plan( $svg, true );
+$check( is_wp_error( $r ) && 'mediasmith_not_raster' === $r->get_error_code(), 'SVG skipped for rename' );
+$pdf_path = $up['path'] . '/Scan ' . wp_rand( 1000, 9999 ) . '.pdf';
+file_put_contents( $pdf_path, '%PDF-1.4' );
+$pdf = wp_insert_attachment( array( 'post_title' => 'pdf', 'post_mime_type' => 'application/pdf', 'post_status' => 'inherit' ), $pdf_path );
+$r   = MediaSmith_Renamer::plan( $pdf, true );
+$check( is_wp_error( $r ) && 'mediasmith_not_raster' === $r->get_error_code(), 'PDF skipped for rename' );
+
+// Offloaded media is never renamed.
+$off_tmp = wp_tempnam( 'o.jpg' );
+$img( $off_tmp, array( 90, 90, 90 ) );
+$off = media_handle_sideload( array( 'name' => 'IMG_7000.JPG', 'tmp_name' => $off_tmp ), $parent );
+add_filter( 'mediasmith_is_offloaded', '__return_true' );
+$r = MediaSmith_Renamer::plan( $off );
+$check( is_wp_error( $r ) && 'mediasmith_offloaded' === $r->get_error_code(), 'offloaded (filter) refused' );
+remove_filter( 'mediasmith_is_offloaded', '__return_true' );
+update_post_meta( $off, 'amazonS3_info', array( 'bucket' => 'x', 'key' => 'y' ) );
+$r = MediaSmith_Renamer::plan( $off );
+$check( is_wp_error( $r ) && 'mediasmith_offloaded' === $r->get_error_code(), 'offloaded (as3cf meta) refused' );
+delete_post_meta( $off, 'amazonS3_info' );
+
+// Files outside uploads are refused.
+$outside = WP_CONTENT_DIR . '/ms-outside-' . wp_rand( 1000, 9999 ) . '.jpg';
+$img( $outside, array( 10, 10, 10 ) );
+$out_id = wp_insert_attachment( array( 'post_title' => 'outside', 'post_mime_type' => 'image/jpeg', 'post_status' => 'inherit' ), $outside );
+update_post_meta( $out_id, '_wp_attached_file', '../ms-outside-x/../' . basename( $outside ) );
+$r = MediaSmith_Renamer::plan( $out_id, true );
+$check( is_wp_error( $r ) && 'mediasmith_outside_uploads' === $r->get_error_code(), 'file outside uploads refused: ' . ( is_wp_error( $r ) ? $r->get_error_code() : 'renamable' ) );
+$check( file_exists( $outside ), 'outside file untouched' );
+$check( ! MediaSmith_Paths::inside_uploads( $up['basedir'] . '/../../wp-config.php' ), 'realpath check rejects ../ escape' );
+$check( MediaSmith_Paths::inside_uploads( $up['path'] . '/new-name.jpg' ), 'realpath check accepts new file in uploads' );
+wp_delete_file( $outside );
+
+// EXIF/GPS stripped from the copy that is sent; the original is untouched.
+$exif_tmp = wp_tempnam( 'e.jpg' );
+$img( $exif_tmp, array( 120, 80, 40 ) );
+$jpg  = file_get_contents( $exif_tmp );
+$app1 = "Exif\0\0" . 'GPSMARKER-48.8584N-2.2945E-CAMERA-SERIAL-123';
+$jpg  = substr( $jpg, 0, 2 ) . "\xFF\xE1" . pack( 'n', strlen( $app1 ) + 2 ) . $app1 . substr( $jpg, 2 );
+file_put_contents( $exif_tmp, $jpg );
+$eid2      = media_handle_sideload( array( 'name' => 'IMG_8000.jpg', 'tmp_name' => $exif_tmp ), $parent );
+$orig_file = get_attached_file( $eid2 );
+// Make sure the analysed rendition (full file here) carries the marker.
+$meta = wp_get_attachment_metadata( $eid2 );
+$meta['sizes'] = array();
+wp_update_attachment_metadata( $eid2, $meta );
+file_put_contents( $orig_file, $jpg );
+$orig_md5 = md5_file( $orig_file );
+$sent     = array();
+$spy      = function ( $copy ) use ( &$sent ) {
+	$bytes  = file_get_contents( $copy );
+	$size   = getimagesize( $copy );
+	$sent[] = array( 'path' => $copy, 'marker' => false !== strpos( $bytes, 'GPSMARKER' ), 'exif' => false !== strpos( $bytes, "Exif\0" ), 'max' => max( $size[0], $size[1] ) );
+};
+add_action( 'mediasmith_analysis_image', $spy );
+delete_post_meta( $eid2, '_mediasmith_suggestion' );
+$check( false !== strpos( file_get_contents( $orig_file ), 'GPSMARKER' ), 'fixture has GPS marker' );
+$d = MediaSmith_AI::describe_attachment( $eid2 );
+remove_action( 'mediasmith_analysis_image', $spy );
+$check( ! is_wp_error( $d ) && 1 === count( $sent ), 'describe ran on a copy' );
+$check( $sent && ! $sent[0]['marker'] && ! $sent[0]['exif'], 'copy has no EXIF/GPS' );
+$check( $sent && $sent[0]['max'] <= 768, 'copy downscaled to 768px max (' . ( $sent ? $sent[0]['max'] : 0 ) . ')' );
+$check( $sent && ! file_exists( $sent[0]['path'] ), 'temporary copy deleted' );
+$check( md5_file( $orig_file ) === $orig_md5, 'original file unchanged' );
+
+// Consent gate: no consent, no HTTP request.
+$saved_consent = get_option( 'mediasmith_consent' );
+delete_option( 'mediasmith_consent' );
+$http = 0;
+$fake = function ( $pre, $args, $url ) use ( &$http ) {
+	if ( false !== strpos( $url, 'api.x.ai' ) ) {
+		++$http;
+		return array( 'headers' => array(), 'body' => wp_json_encode( array( 'choices' => array( array( 'message' => array( 'content' => 'A tidy test description for this page.' ) ) ) ) ), 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+	}
+	return $pre;
+};
+add_filter( 'pre_http_request', $fake, 10, 3 );
+$xai = new MediaSmith_Provider_XAI( 'test-not-a-key', 'grok-4.7' );
+$r   = $xai->meta_description( 'T', 'Body', array() );
+$check( is_wp_error( $r ) && 'mediasmith_consent' === $r->get_error_code() && 0 === $http, 'no consent: refused, zero HTTP calls' );
+$check( ! MediaSmith_Settings::has_consent(), 'has_consent false without option' );
+MediaSmith_Settings::grant_consent( get_current_user_id() );
+$r = $xai->meta_description( 'T', 'Body', array() );
+$check( ! is_wp_error( $r ) && 1 === $http, 'with consent: request allowed' );
+remove_filter( 'pre_http_request', $fake, 10 );
+MediaSmith_Settings::sanitize( array( 'consent_shown' => 1 ) );
+$check( ! get_option( 'mediasmith_consent' ), 'unticking consent in the form withdraws it' );
+MediaSmith_Settings::sanitize( array( 'model' => 'grok-4.7' ) );
+MediaSmith_Settings::grant_consent( 1 );
+MediaSmith_Settings::sanitize( array( 'model' => 'grok-4.7' ) );
+$check( (bool) get_option( 'mediasmith_consent' ), 'other settings saves keep consent' );
+if ( $saved_consent ) {
+	update_option( 'mediasmith_consent', $saved_consent, false );
+} else {
+	delete_option( 'mediasmith_consent' );
+}
+
+// Undo only via POST.
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET['log']               = 1;
+add_filter( 'wp_die_handler', $throw_die );
+$caught = '';
+try {
+	MediaSmith_Admin::handle_undo();
+} catch ( Exception $ex ) {
+	$caught = $ex->getMessage();
+}
+remove_filter( 'wp_die_handler', $throw_die );
+$check( 'die:405' === $caught, 'GET undo rejected (' . $caught . ')' );
+
+// Item 18: overwrite-all meta needs the typed confirmation.
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = $_REQUEST = array( 'ms_action' => 'meta', 'overwrite' => '1', 'scope' => 'all', '_wpnonce' => wp_create_nonce( 'mediasmith_bulk' ), '_wp_http_referer' => '/wp-admin/upload.php?page=mediasmith' );
+$before = count( MediaSmith_Queue::items() );
+add_filter( 'wp_redirect', $throw_redirect );
+try {
+	MediaSmith_Admin::handle_bulk();
+} catch ( Exception $ex ) {
+	$caught = $ex->getMessage();
+}
+remove_filter( 'wp_redirect', $throw_redirect );
+$notice = get_transient( 'mediasmith_notice_' . get_current_user_id() );
+$check( count( MediaSmith_Queue::items() ) === $before && $notice && false !== strpos( $notice['message'], 'OVERWRITE' ), 'overwrite-all meta blocked without typed OVERWRITE' );
+delete_transient( 'mediasmith_notice_' . get_current_user_id() );
+$_POST = $_REQUEST = array();
+
+// Redirects: one row per old path, read-only cached lookup.
+global $wpdb;
+$rt = MediaSmith_DB::redirects_table();
+MediaSmith_Redirects::add( array( array( '/wp-content/uploads/dup-old.jpg', '/wp-content/uploads/dup-a.jpg' ) ), 0, 0 );
+MediaSmith_Redirects::add( array( array( '/wp-content/uploads/dup-old.jpg', '/wp-content/uploads/dup-b.jpg' ) ), 0, 0 );
+$rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$rt} WHERE old_hash = %s", md5( '/wp-content/uploads/dup-old.jpg' ) ) );
+$check( 1 === $rows, 'unique old path (one row)' );
+$check( '/wp-content/uploads/dup-b.jpg' === MediaSmith_Redirects::lookup( '/wp-content/uploads/dup-old.jpg' ), 'newest redirect wins' );
+$queries_before = $wpdb->num_queries;
+MediaSmith_Redirects::lookup( '/wp-content/uploads/dup-old.jpg' );
+$check( $wpdb->num_queries === $queries_before, 'second lookup served from cache (no query)' );
+$check( 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT hits FROM {$rt} WHERE old_hash = %s", md5( '/wp-content/uploads/dup-old.jpg' ) ) ), 'lookup does not write' );
+$dupe = false;
+$wpdb->suppress_errors( true );
+$dupe = $wpdb->insert( $rt, array( 'old_path' => '/wp-content/uploads/dup-old.jpg', 'old_hash' => md5( '/wp-content/uploads/dup-old.jpg' ), 'new_path' => '/x.jpg' ) );
+$wpdb->suppress_errors( false );
+$check( false === $dupe, 'database rejects duplicate old path' );
+$wpdb->delete( $rt, array( 'old_hash' => md5( '/wp-content/uploads/dup-old.jpg' ) ) );
+MediaSmith_Redirects::flush();
+
+// Crash-safe journal: die after files moved and references updated, then recover.
+foreach ( array( 'file', 'references_updated' ) as $crash_at ) {
+	$ctmp = wp_tempnam( 'c.jpg' );
+	$img( $ctmp, array( 200, 200, 30 ) );
+	$cid      = media_handle_sideload( array( 'name' => 'DSC_' . wp_rand( 1000, 9999 ) . '.JPG', 'tmp_name' => $ctmp ), $parent );
+	$c_url    = wp_get_attachment_url( $cid );
+	$c_file   = get_attached_file( $cid );
+	$c_att    = get_post_meta( $cid, '_wp_attached_file', true );
+	$c_post   = wp_insert_post( array( 'post_title' => 'Crash ref', 'post_status' => 'publish', 'post_content' => '<img src="' . $c_url . '">' ) );
+	$c_title  = get_the_title( $cid );
+	$crash    = function ( $step ) use ( $crash_at ) {
+		if ( $step === $crash_at ) {
+			throw new Exception( 'simulated crash at ' . $step );
+		}
+	};
+	add_action( 'mediasmith_rename_step', $crash );
+	$msg = '';
+	try {
+		MediaSmith_Renamer::rename( $cid );
+	} catch ( Exception $ex ) {
+		$msg = $ex->getMessage();
+	}
+	remove_action( 'mediasmith_rename_step', $crash );
+	$pending = MediaSmith_DB::pending_logs( 0 );
+	$check( '' !== $msg && 1 === count( $pending ), "crash at {$crash_at}: journal entry pending" );
+	$check( ! file_exists( $c_file ) || 'file' === $crash_at, "crash at {$crash_at}: state is broken before recovery" );
+	$res = MediaSmith_Renamer::recover_all( 0 );
+	clean_post_cache( $cid );
+	clean_post_cache( $c_post );
+	$check( 1 === $res['recovered'] && ! $res['failed'], "crash at {$crash_at}: recovered" );
+	$check( file_exists( $c_file ) && get_post_meta( $cid, '_wp_attached_file', true ) === $c_att, "crash at {$crash_at}: file and record restored" );
+	$check( false !== strpos( get_post_field( 'post_content', $c_post ), $c_url ), "crash at {$crash_at}: references restored" );
+	$check( null === MediaSmith_Redirects::lookup( wp_parse_url( $c_url, PHP_URL_PATH ) ), "crash at {$crash_at}: no redirect left" );
+	$check( get_the_title( $cid ) === $c_title, "crash at {$crash_at}: title restored" );
+	$log = MediaSmith_DB::get_log( (int) $pending[ array_key_first( $pending ) ]->id );
+	$check( 'recovered' === $log->status && 1 === (int) $log->reverted, "crash at {$crash_at}: journal marked recovered" );
+	$sizes_ok = true;
+	foreach ( (array) wp_get_attachment_metadata( $cid )['sizes'] as $sz ) {
+		$sizes_ok = $sizes_ok && file_exists( path_join( dirname( $c_file ), $sz['file'] ) );
+	}
+	$check( $sizes_ok, "crash at {$crash_at}: every size file back" );
+	// A normal rename still works afterwards.
+	$again = MediaSmith_Renamer::rename( $cid );
+	$check( ! is_wp_error( $again ) && 'done' === MediaSmith_DB::get_log( $again['log_id'] )->status, "crash at {$crash_at}: later rename completes (status done)" );
+	MediaSmith_Renamer::revert( $again['log_id'] );
+	wp_delete_post( $c_post, true );
+}
 
 delete_option( 'smoke_test_widget_opt' );
 WP_CLI::log( $fails ? "$fails FAILED" : 'ALL PASSED' );

@@ -24,6 +24,7 @@ define( 'MEDIASMITH_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MEDIASMITH_URL', plugin_dir_url( __FILE__ ) );
 
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-settings.php';
+require_once MEDIASMITH_DIR . 'includes/class-mediasmith-paths.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-db.php';
 require_once MEDIASMITH_DIR . 'includes/interface-mediasmith-provider.php';
 require_once MEDIASMITH_DIR . 'includes/class-mediasmith-provider-xai.php';

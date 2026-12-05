@@ -3,22 +3,22 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: MediaSmith 0.1.0\n"
-"Report-Msgid-Bugs-To: https://github.com/vivdigital/mediasmith/issues\n"
+"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/mediasmith\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-05T18:13:57+00:00\n"
+"POT-Creation-Date: 2026-12-05T19:30:30+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: mediasmith\n"
 
 #. Plugin Name of the plugin
 #: mediasmith.php
-#: includes/class-mediasmith-admin.php:39
-#: includes/class-mediasmith-admin.php:399
-#: includes/class-mediasmith-metadata.php:281
+#: includes/class-mediasmith-admin.php:40
+#: includes/class-mediasmith-admin.php:470
+#: includes/class-mediasmith-metadata.php:317
 msgid "MediaSmith"
 msgstr ""
 
@@ -42,25 +42,41 @@ msgstr ""
 msgid "https://vivdigi.com"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:49
-#: includes/class-mediasmith-admin.php:393
+#: includes/class-mediasmith-admin.php:50
+#: includes/class-mediasmith-admin.php:464
 msgid "Settings"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:125
+#: includes/class-mediasmith-admin.php:77
+msgid "This replaces the meta description on every published post and page, including ones written by hand. Continue?"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:78
+msgid "Undo this change?"
+msgstr ""
+
+#. translators: %d: number of renames.
+#: includes/class-mediasmith-admin.php:142
+#, php-format
+msgid "MediaSmith found %d interrupted rename and put it back."
+msgid_plural "MediaSmith found %d interrupted renames and put them back."
+msgstr[0] ""
+msgstr[1] ""
+
+#: includes/class-mediasmith-admin.php:160
 msgid "MediaSmith: preview names (dry run)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:126
+#: includes/class-mediasmith-admin.php:161
 msgid "MediaSmith: generate alt text"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:127
+#: includes/class-mediasmith-admin.php:162
 msgid "MediaSmith: SEO rename"
 msgstr ""
 
 #. translators: %d: number of items.
-#: includes/class-mediasmith-admin.php:151
+#: includes/class-mediasmith-admin.php:186
 #, php-format
 msgid "MediaSmith queued %d item. It runs in small background batches."
 msgid_plural "MediaSmith queued %d items. They run in small background batches."
@@ -68,26 +84,30 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of items.
-#: includes/class-mediasmith-admin.php:151
+#: includes/class-mediasmith-admin.php:186
 msgid "View progress"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:160
-#: includes/class-mediasmith-admin.php:242
-#: includes/class-mediasmith-admin.php:270
+#: includes/class-mediasmith-admin.php:195
+#: includes/class-mediasmith-admin.php:285
+#: includes/class-mediasmith-admin.php:341
 msgid "You do not have permission to do that."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:180
+#: includes/class-mediasmith-admin.php:215
 msgid "Choose an action."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:192
+#: includes/class-mediasmith-admin.php:223
+msgid "Not started: to replace every existing meta description, type OVERWRITE in the confirmation box."
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:235
 msgid "Nothing to do: no matching items."
 msgstr ""
 
 #. translators: %d: number of items.
-#: includes/class-mediasmith-admin.php:216
+#: includes/class-mediasmith-admin.php:259
 #, php-format
 msgid "Done: %d item processed."
 msgid_plural "Done: %d items processed."
@@ -95,520 +115,601 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of items.
-#: includes/class-mediasmith-admin.php:231
+#: includes/class-mediasmith-admin.php:274
 #, php-format
 msgid "Queued %d item for background processing."
 msgid_plural "Queued %d items for background processing."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-mediasmith-admin.php:248
-#: includes/class-mediasmith-metadata.php:219
-#: includes/class-mediasmith-renamer.php:351
+#: includes/class-mediasmith-admin.php:288
+msgid "Undo must be sent from the MediaSmith screen."
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:294
+#: includes/class-mediasmith-metadata.php:255
+#: includes/class-mediasmith-renamer.php:512
 msgid "Undo entry not found."
 msgstr ""
 
 #. translators: %s: summary of the change.
-#: includes/class-mediasmith-admin.php:258
+#: includes/class-mediasmith-admin.php:304
 #, php-format
 msgid "Undone: %s"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:276
+#: includes/class-mediasmith-admin.php:347
 msgid "Queue cleared."
 msgstr ""
 
 #. translators: %d: number of items.
-#: includes/class-mediasmith-admin.php:280
+#: includes/class-mediasmith-admin.php:351
 #, php-format
 msgid "Processed %d queued items."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:390
+#: includes/class-mediasmith-admin.php:461
 msgid "Library"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:391
+#: includes/class-mediasmith-admin.php:462
 msgid "Queue"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:392
+#: includes/class-mediasmith-admin.php:463
 msgid "Undo log"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:419
+#: includes/class-mediasmith-admin.php:490
 msgid "Privacy mode on"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:419
+#: includes/class-mediasmith-admin.php:490
 msgid "No images are sent to the AI. Renames and alt text use your templates."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:421
+#: includes/class-mediasmith-admin.php:492
 msgid "Mock AI"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:421
+#: includes/class-mediasmith-admin.php:492
 msgid "Offline test provider is active; no API calls are made."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:423
+#: includes/class-mediasmith-admin.php:494
 msgid "No API key"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:423
+#: includes/class-mediasmith-admin.php:494
 msgid "Add your xAI API key"
 msgstr ""
 
+#: includes/class-mediasmith-admin.php:496
+msgid "Consent needed"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:496
+msgid "Allow sending images to xAI"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:496
+msgid "Nothing is sent until you agree."
+msgstr ""
+
 #. translators: %s: model name.
-#: includes/class-mediasmith-admin.php:426
+#: includes/class-mediasmith-admin.php:499
 msgid "Powered by Grok"
 msgstr ""
 
 #. translators: %s: model name.
-#: includes/class-mediasmith-admin.php:426
+#: includes/class-mediasmith-admin.php:499
 #, php-format
 msgid "Model: %s"
 msgstr ""
 
+#: includes/class-mediasmith-admin.php:502
+msgid "An offload plugin is active. Offloaded files are never renamed; alt text still works."
+msgstr ""
+
 #. translators: 1: queued items, 2: runner name, 3: done count, 4: failed count.
-#: includes/class-mediasmith-admin.php:433
+#: includes/class-mediasmith-admin.php:509
 #, php-format
 msgid "Queue: %1$d waiting (%2$s). Processed: %3$d, failed: %4$d."
 msgstr ""
 
 #. translators: %s: error message.
-#: includes/class-mediasmith-admin.php:443
+#: includes/class-mediasmith-admin.php:519
 #, php-format
 msgid "Last error: %s"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:449
+#: includes/class-mediasmith-admin.php:525
 msgid "Run next batch now"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:450
+#: includes/class-mediasmith-admin.php:526
 msgid "Clear queue"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:465
+#: includes/class-mediasmith-admin.php:541
 msgid "All images"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:466
+#: includes/class-mediasmith-admin.php:542
 msgid "Missing alt text"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:467
+#: includes/class-mediasmith-admin.php:543
 msgid "Messy filenames"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:468
-#: includes/class-mediasmith-admin.php:562
+#: includes/class-mediasmith-admin.php:544
+#: includes/class-mediasmith-admin.php:640
 msgid "Excluded"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:495
+#: includes/class-mediasmith-admin.php:572
 msgid "Action"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:497
+#: includes/class-mediasmith-admin.php:574
 msgid "Choose an action"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:498
+#: includes/class-mediasmith-admin.php:575
 msgid "Preview new names and alt text (dry run)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:499
+#: includes/class-mediasmith-admin.php:576
 msgid "Generate alt text"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:500
+#: includes/class-mediasmith-admin.php:577
 msgid "SEO rename"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:501
+#: includes/class-mediasmith-admin.php:578
 msgid "Rename and alt text"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:502
+#: includes/class-mediasmith-admin.php:579
 msgid "Meta descriptions for posts and pages"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:504
+#: includes/class-mediasmith-admin.php:581
 msgid "Selected rows"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:504
+#: includes/class-mediasmith-admin.php:581
 msgid "Everything in this filter (background)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:505
+#: includes/class-mediasmith-admin.php:582
 msgid "Overwrite existing values"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:506
+#: includes/class-mediasmith-admin.php:583
 msgid "Rename even tidy names"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:507
+#: includes/class-mediasmith-admin.php:584
+msgid "Type OVERWRITE to replace existing meta descriptions:"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:585
 msgid "Apply"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:511
+#: includes/class-mediasmith-admin.php:589
 msgid "Select all"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:512
+#: includes/class-mediasmith-admin.php:590
 msgid "Image"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:513
+#: includes/class-mediasmith-admin.php:591
 msgid "Current file"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:514
+#: includes/class-mediasmith-admin.php:592
 msgid "Proposed file (dry run)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:515
-#: includes/class-mediasmith-admin.php:733
+#: includes/class-mediasmith-admin.php:593
+#: includes/class-mediasmith-admin.php:819
 msgid "Alt text"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:516
-#: includes/class-mediasmith-admin.php:671
-#: includes/class-mediasmith-admin.php:696
+#: includes/class-mediasmith-admin.php:594
+#: includes/class-mediasmith-admin.php:739
+#: includes/class-mediasmith-admin.php:760
 msgid "Undo"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:520
+#: includes/class-mediasmith-admin.php:598
 msgid "No images match this filter."
 msgstr ""
 
 #. translators: %d: maximum number of rows processed immediately.
-#: includes/class-mediasmith-admin.php:544
+#: includes/class-mediasmith-admin.php:622
 #, php-format
 msgid "Up to %d selected rows run right away; larger jobs go to the background queue in small, spaced-out batches."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:564
+#: includes/class-mediasmith-admin.php:642
 msgid "Looks good"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:569
+#: includes/class-mediasmith-admin.php:647
 msgid "Run a preview"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:572
+#: includes/class-mediasmith-admin.php:650
 msgid "Missing"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:574
+#: includes/class-mediasmith-admin.php:652
 msgid "Suggested:"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:594
+#: includes/class-mediasmith-admin.php:661
 msgid "Undo rename"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:622
+#: includes/class-mediasmith-admin.php:689
 msgid "spaces"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:623
+#: includes/class-mediasmith-admin.php:690
 msgid "uppercase"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:624
+#: includes/class-mediasmith-admin.php:691
 msgid "camera name"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:625
+#: includes/class-mediasmith-admin.php:692
 msgid "random ID"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:626
+#: includes/class-mediasmith-admin.php:693
 msgid "copy"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:627
+#: includes/class-mediasmith-admin.php:694
 msgid "mostly numbers"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:628
+#: includes/class-mediasmith-admin.php:695
 msgid "underscores"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:640
+#: includes/class-mediasmith-admin.php:707
 msgid "ID"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:640
+#: includes/class-mediasmith-admin.php:707
 msgid "File"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:640
+#: includes/class-mediasmith-admin.php:707
 msgid "Tasks"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:643
+#: includes/class-mediasmith-admin.php:710
 msgid "The queue is empty."
 msgstr ""
 
 #. translators: %d: number of additional queued items.
-#: includes/class-mediasmith-admin.php:652
+#: includes/class-mediasmith-admin.php:719
 #, php-format
 msgid "...and %d more."
 msgstr ""
 
 #. translators: 1: batch size, 2: delay in seconds.
-#: includes/class-mediasmith-admin.php:657
+#: includes/class-mediasmith-admin.php:724
 #, php-format
 msgid "Batches of %1$d with %2$d seconds between them. Change this under Settings."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:669
+#: includes/class-mediasmith-admin.php:737
 msgid "Every change MediaSmith makes is recorded here and can be undone with one click. Undo renames newest first."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:671
+#: includes/class-mediasmith-admin.php:739
 msgid "When (UTC)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:671
+#: includes/class-mediasmith-admin.php:739
 msgid "Type"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:671
+#: includes/class-mediasmith-admin.php:739
 msgid "Change"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:674
+#: includes/class-mediasmith-admin.php:742
 msgid "No changes yet."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:683
+#: includes/class-mediasmith-admin.php:751
+msgid "Interrupted"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:752
+msgid "Recover"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:754
+msgid "Recovered"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:756
+msgid "Not applied"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:758
 msgid "Undone"
 msgstr ""
 
 #. translators: %d: number of redirects.
-#: includes/class-mediasmith-admin.php:702
+#: includes/class-mediasmith-admin.php:766
 #, php-format
 msgid "Active redirects from old file URLs: %d"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:716
+#: includes/class-mediasmith-admin.php:780
 msgid "AI (powered by Grok)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:718
+#: includes/class-mediasmith-admin.php:782
 msgid "xAI API key"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:720
+#: includes/class-mediasmith-admin.php:784
 msgid "Set by the MEDIASMITH_XAI_KEY constant or environment variable."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:722
+#: includes/class-mediasmith-admin.php:786
 msgid "Saved. Leave blank to keep it."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:724
+#: includes/class-mediasmith-admin.php:788
 msgid "Remove saved key"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:726
+#: includes/class-mediasmith-admin.php:790
 msgid "Stored privately and never shown again or logged. You can also define MEDIASMITH_XAI_KEY in wp-config.php."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:730
+#: includes/class-mediasmith-admin.php:794
 msgid "Model"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:730
+#: includes/class-mediasmith-admin.php:794
 msgid "A vision-capable Grok model."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:731
+#: includes/class-mediasmith-admin.php:795
 msgid "About this site"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:731
+#: includes/class-mediasmith-admin.php:795
 msgid "Optional one-line description of the business, so names and alt text use the right words."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:732
+#: includes/class-mediasmith-admin.php:798
+msgid "Send images to xAI"
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:801
+msgid "Allowed by the MEDIASMITH_XAI_CONSENT constant."
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:801
+msgid "Blocked by the MEDIASMITH_XAI_CONSENT constant."
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:803
+msgid "I agree that MediaSmith may send the images I process (a small copy with location and camera data removed) and, for meta descriptions, page text to the xAI API."
+msgstr ""
+
+#. translators: 1: date, 2: user name.
+#: includes/class-mediasmith-admin.php:807
+#, php-format
+msgid "Agreed on %1$s by %2$s."
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:810
+msgid "Nothing is sent to xAI until this is on. Privacy mode and excluded images never send anything."
+msgstr ""
+
+#. translators: 1: terms URL, 2: privacy policy URL.
+#: includes/class-mediasmith-admin.php:813
+#, php-format
+msgid "See the xAI <a href=\"%1$s\" target=\"_blank\" rel=\"noopener noreferrer\">terms of service</a> and <a href=\"%2$s\" target=\"_blank\" rel=\"noopener noreferrer\">privacy policy</a>."
+msgstr ""
+
+#: includes/class-mediasmith-admin.php:818
 msgid "Fields to fill"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:734
+#: includes/class-mediasmith-admin.php:820
 msgid "Title (only replaces camera-style titles unless overwriting)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:735
+#: includes/class-mediasmith-admin.php:821
 msgid "Caption"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:736
+#: includes/class-mediasmith-admin.php:822
 msgid "Description"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:738
+#: includes/class-mediasmith-admin.php:824
 msgid "Existing values"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:739
+#: includes/class-mediasmith-admin.php:825
 msgid "Overwrite existing alt text and meta descriptions (off: only fill empty ones)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:742
+#: includes/class-mediasmith-admin.php:828
 msgid "Uploads"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:742
+#: includes/class-mediasmith-admin.php:828
 msgid "On upload"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:743
+#: includes/class-mediasmith-admin.php:829
 msgid "Generate alt text for new uploads"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:744
+#: includes/class-mediasmith-admin.php:830
 msgid "Rename messy filenames on upload"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:747
+#: includes/class-mediasmith-admin.php:833
 msgid "Privacy mode"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:749
+#: includes/class-mediasmith-admin.php:835
 msgid "On"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:749
+#: includes/class-mediasmith-admin.php:835
 msgid "Off"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:749
+#: includes/class-mediasmith-admin.php:835
 msgid "(set by the MEDIASMITH_PRIVACY constant)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:751
+#: includes/class-mediasmith-admin.php:837
 msgid "Never send images or page content to the AI. Use the templates below instead."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:753
+#: includes/class-mediasmith-admin.php:839
 msgid "Use this on medical, legal or any site where photos may show patients or clients. You can also exclude single images from the media edit screen."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:754
+#: includes/class-mediasmith-admin.php:840
 msgid "File name pattern"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:754
+#: includes/class-mediasmith-admin.php:840
 msgid "Tokens: {site}, {parent} (slug of the attached page), {n} (view number), {id}."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:755
+#: includes/class-mediasmith-admin.php:841
 msgid "Alt text template"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:755
+#: includes/class-mediasmith-admin.php:841
 msgid "Token: {n}. Never include names."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:758
+#: includes/class-mediasmith-admin.php:844
 msgid "Uninstall"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:758
+#: includes/class-mediasmith-admin.php:844
 msgid "Data"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:759
+#: includes/class-mediasmith-admin.php:845
 msgid "Delete all MediaSmith data on uninstall (settings, API key, undo log and redirects)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:760
+#: includes/class-mediasmith-admin.php:846
 msgid "Off by default, so redirects from old file URLs keep working if you delete the plugin. Renamed files are never changed."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:762
+#: includes/class-mediasmith-admin.php:848
 msgid "Background processing"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:763
+#: includes/class-mediasmith-admin.php:849
 msgid "Batch size"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:763
+#: includes/class-mediasmith-admin.php:849
 msgid "Images per batch (1 to 25). Keep it small on shared hosting."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:764
+#: includes/class-mediasmith-admin.php:850
 msgid "Delay between batches (seconds)"
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:764
+#: includes/class-mediasmith-admin.php:850
 msgid "10 to 3600. Default 60 is gentle on shared servers."
 msgstr ""
 
-#: includes/class-mediasmith-admin.php:765
+#: includes/class-mediasmith-admin.php:851
 msgid "Max file name length"
 msgstr ""
 
-#: includes/class-mediasmith-ai.php:72
+#: includes/class-mediasmith-ai.php:82
+#: includes/class-mediasmith-provider-xai.php:183
+msgid "Nothing was sent: turn on \"Send images to xAI\" under Media > MediaSmith > Settings first."
+msgstr ""
+
+#: includes/class-mediasmith-ai.php:93
 msgid "Privacy mode is on, so images are never sent to the AI."
 msgstr ""
 
-#: includes/class-mediasmith-ai.php:75
-#: includes/class-mediasmith-metadata.php:83
-#: includes/class-mediasmith-renamer.php:148
+#: includes/class-mediasmith-ai.php:96
+#: includes/class-mediasmith-metadata.php:119
+#: includes/class-mediasmith-renamer.php:168
 msgid "This image is excluded from MediaSmith."
 msgstr ""
 
-#: includes/class-mediasmith-ai.php:78
-#: includes/class-mediasmith-metadata.php:80
+#: includes/class-mediasmith-ai.php:99
+#: includes/class-mediasmith-metadata.php:116
 msgid "Not an image."
 msgstr ""
 
-#: includes/class-mediasmith-ai.php:88
+#: includes/class-mediasmith-ai.php:113
 msgid "Image file not found."
 msgstr ""
 
-#: includes/class-mediasmith-ai.php:189
+#: includes/class-mediasmith-ai.php:223
+msgid "Could not make a clean copy of the image (GD or Imagick is needed), so nothing was sent."
+msgstr ""
+
+#: includes/class-mediasmith-ai.php:284
 msgid "Privacy mode is on, so page content is not sent to the AI."
 msgstr ""
 
-#: includes/class-mediasmith-ai.php:193
+#: includes/class-mediasmith-ai.php:288
 msgid "Post not found."
 msgstr ""
 
 #. translators: %s: alt text.
-#: includes/class-mediasmith-metadata.php:150
+#: includes/class-mediasmith-metadata.php:186
 #, php-format
 msgid "Alt text: %s"
 msgstr ""
 
 #. translators: %s: alt text.
-#: includes/class-mediasmith-metadata.php:150
+#: includes/class-mediasmith-metadata.php:186
 msgid "Updated image details"
 msgstr ""
 
 #. translators: %s: meta description.
-#: includes/class-mediasmith-metadata.php:199
+#: includes/class-mediasmith-metadata.php:235
 #, php-format
 msgid "Meta description: %s"
 msgstr ""
 
-#: includes/class-mediasmith-metadata.php:222
-#: includes/class-mediasmith-renamer.php:354
+#: includes/class-mediasmith-metadata.php:258
+#: includes/class-mediasmith-renamer.php:515
 msgid "This change was already undone."
 msgstr ""
 
-#: includes/class-mediasmith-metadata.php:285
+#: includes/class-mediasmith-metadata.php:321
 msgid "Exclude this image (no AI, no rename)"
 msgstr ""
 
@@ -633,53 +734,88 @@ msgid "No xAI API key is configured."
 msgstr ""
 
 #. translators: 1: HTTP status code, 2: error message from the API.
-#: includes/class-mediasmith-provider-xai.php:201
+#: includes/class-mediasmith-provider-xai.php:204
 #, php-format
 msgid "xAI API error %1$d: %2$s"
 msgstr ""
 
-#: includes/class-mediasmith-provider-xai.php:204
+#: includes/class-mediasmith-provider-xai.php:207
 msgid "The AI returned an empty response."
 msgstr ""
 
 #: includes/class-mediasmith-renamer.php:145
+#: includes/class-mediasmith-renamer.php:149
+msgid "The file is outside the uploads folder, so it is not renamed."
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:165
 msgid "Not a media item."
 msgstr ""
 
-#: includes/class-mediasmith-renamer.php:152
+#: includes/class-mediasmith-renamer.php:171
+msgid "Only JPEG, PNG, GIF, WebP and AVIF images are renamed. SVG, PDF and other files are left alone."
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:174
+msgid "This file is served from offloaded storage (for example S3), so it is not renamed."
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:182
 msgid "The file is missing on disk."
 msgstr ""
 
-#: includes/class-mediasmith-renamer.php:156
+#: includes/class-mediasmith-renamer.php:186
 msgid "The filename already looks good."
 msgstr ""
 
-#: includes/class-mediasmith-renamer.php:171
+#: includes/class-mediasmith-renamer.php:201
 msgid "Could not build a filename from the description."
 msgstr ""
 
-#: includes/class-mediasmith-renamer.php:199
+#: includes/class-mediasmith-renamer.php:229
 msgid "The new name is the same as the current one."
 msgstr ""
 
-#. translators: %s: file name.
-#: includes/class-mediasmith-renamer.php:247
-#, php-format
-msgid "Could not rename %s. Nothing was changed."
-msgstr ""
-
 #. translators: 1: old file name, 2: new file name.
-#: includes/class-mediasmith-renamer.php:313
+#: includes/class-mediasmith-renamer.php:280
 #, php-format
 msgid "Renamed %1$s to %2$s"
 msgstr ""
 
-#: includes/class-mediasmith-renamer.php:359
-msgid "The file was changed again after this rename. Undo the newer change first."
+#: includes/class-mediasmith-renamer.php:296
+msgid "Could not write the undo journal, so nothing was renamed."
 msgstr ""
 
 #. translators: %s: file name.
-#: includes/class-mediasmith-renamer.php:366
+#: includes/class-mediasmith-renamer.php:317
+#, php-format
+msgid "Could not rename %s. Nothing was changed."
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:410
+msgid "No interrupted rename with that ID."
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:417
+msgid "The journal points outside the uploads folder, so it was not used."
+msgstr ""
+
+#. translators: %s: file names.
+#: includes/class-mediasmith-renamer.php:476
+#, php-format
+msgid "Recovered, but these files could not be moved back: %s"
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:523
+msgid "The file was changed again after this rename. Undo the newer change first."
+msgstr ""
+
+#: includes/class-mediasmith-renamer.php:528
+msgid "The undo entry points outside the uploads folder, so it was not used."
+msgstr ""
+
+#. translators: %s: file name.
+#: includes/class-mediasmith-renamer.php:535
 #, php-format
 msgid "A file named %s exists again, so the undo was stopped."
 msgstr ""

@@ -179,6 +179,9 @@ class MediaSmith_Provider_XAI implements MediaSmith_Provider {
 		if ( '' === $this->key ) {
 			return new WP_Error( 'mediasmith_no_key', __( 'No xAI API key is configured.', 'mediasmith' ) );
 		}
+		if ( ! MediaSmith_Settings::has_consent() ) {
+			return new WP_Error( 'mediasmith_consent', __( 'Nothing was sent: turn on "Send images to xAI" under Media > MediaSmith > Settings first.', 'mediasmith' ) );
+		}
 		$response = wp_remote_post(
 			self::ENDPOINT,
 			array(

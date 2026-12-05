@@ -55,10 +55,31 @@ class MediaSmith_AI {
 		if ( MediaSmith_Settings::privacy_mode() ) {
 			return false;
 		}
-		if ( defined( 'MEDIASMITH_PROVIDER' ) && 'mock' === MEDIASMITH_PROVIDER ) {
+		if ( self::is_mock() ) {
 			return true;
 		}
-		return '' !== MediaSmith_Settings::api_key();
+		return '' !== MediaSmith_Settings::api_key() && MediaSmith_Settings::has_consent();
+	}
+
+	/**
+	 * Whether the offline mock provider is active (no external calls).
+	 *
+	 * @return bool
+	 */
+	public static function is_mock() {
+		return defined( 'MEDIASMITH_PROVIDER' ) && 'mock' === MEDIASMITH_PROVIDER;
+	}
+
+	/**
+	 * Consent gate for external calls.
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function check_consent() {
+		if ( self::is_mock() || MediaSmith_Settings::has_consent() ) {
+			return true;
+		}
+		return new WP_Error( 'mediasmith_consent', __( 'Nothing was sent: turn on "Send images to xAI" under Media > MediaSmith > Settings first.', 'mediasmith' ) );
 	}
 
 	/**
@@ -74,8 +95,12 @@ class MediaSmith_AI {
 		if ( MediaSmith_Settings::is_excluded( $attachment_id ) ) {
 			return new WP_Error( 'mediasmith_excluded', __( 'This image is excluded from MediaSmith.', 'mediasmith' ) );
 		}
-		if ( ! wp_attachment_is_image( $attachment_id ) ) {
+		if ( ! wp_attachment_is_image( $attachment_id ) || ! MediaSmith_Paths::is_raster( $attachment_id ) ) {
 			return new WP_Error( 'mediasmith_not_image', __( 'Not an image.', 'mediasmith' ) );
+		}
+		$consent = self::check_consent();
+		if ( is_wp_error( $consent ) ) {
+			return $consent;
 		}
 
 		$cached = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
@@ -87,16 +112,29 @@ class MediaSmith_AI {
 		if ( ! $file ) {
 			return new WP_Error( 'mediasmith_unreadable', __( 'Image file not found.', 'mediasmith' ) );
 		}
+		// Send a clean, downscaled copy: no EXIF, GPS or other embedded metadata. The original is never touched.
+		$copy = self::prepare_image( $file );
+		if ( is_wp_error( $copy ) ) {
+			return $copy;
+		}
 
 		$parent = (int) wp_get_post_parent_id( $attachment_id );
+		/**
+		 * Fires with the stripped temporary copy just before it is sent.
+		 *
+		 * @param string $copy          Temporary file.
+		 * @param int    $attachment_id Attachment.
+		 */
+		do_action( 'mediasmith_analysis_image', $copy, $attachment_id );
 		$result = self::provider()->describe_image(
-			$file,
+			$copy,
 			array(
 				'site_name'    => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
 				'site_context' => (string) MediaSmith_Settings::get( 'site_context' ),
 				'parent_title' => $parent ? get_the_title( $parent ) : '',
 			)
 		);
+		wp_delete_file( $copy );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -126,6 +164,63 @@ class MediaSmith_AI {
 			}
 		}
 		return ( $full && is_readable( $full ) ) ? $full : false;
+	}
+
+	/**
+	 * Longest side, in pixels, of the copy sent for analysis.
+	 *
+	 * @return int
+	 */
+	public static function analysis_max() {
+		return max( 256, min( 2048, (int) apply_filters( 'mediasmith_analysis_max', 768 ) ) );
+	}
+
+	/**
+	 * Re-encode a downscaled copy into a temporary JPEG. Re-encoding drops EXIF,
+	 * GPS, XMP and IPTC data. Never sends the original file.
+	 *
+	 * @param string $file Source image.
+	 * @return string|WP_Error Temporary file path (caller deletes it).
+	 */
+	public static function prepare_image( $file ) {
+		$max  = self::analysis_max();
+		$dest = trailingslashit( get_temp_dir() ) . 'mediasmith-' . wp_generate_password( 12, false ) . '.jpg';
+		$size = @getimagesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+
+		if ( $size && function_exists( 'imagecreatefromstring' ) && function_exists( 'imagejpeg' ) ) {
+			$bytes = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			$src   = false === $bytes ? false : @imagecreatefromstring( $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( $src ) {
+				$w     = imagesx( $src );
+				$h     = imagesy( $src );
+				$scale = min( 1, $max / max( 1, $w, $h ) );
+				$nw    = max( 1, (int) round( $w * $scale ) );
+				$nh    = max( 1, (int) round( $h * $scale ) );
+				$dst   = imagecreatetruecolor( $nw, $nh );
+				imagefill( $dst, 0, 0, imagecolorallocate( $dst, 255, 255, 255 ) ); // Transparent areas become white.
+				imagecopyresampled( $dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h );
+				$ok = imagejpeg( $dst, $dest, 82 );
+				imagedestroy( $src );
+				imagedestroy( $dst );
+				if ( $ok && file_exists( $dest ) ) {
+					return $dest;
+				}
+			}
+		}
+
+		// Fallback: the WordPress image editor (Imagick strips profiles when saving).
+		$editor = wp_get_image_editor( $file );
+		if ( ! is_wp_error( $editor ) ) {
+			add_filter( 'image_strip_meta', '__return_true', 99 );
+			$editor->resize( $max, $max, false );
+			$editor->set_quality( 82 );
+			$saved = $editor->save( $dest, 'image/jpeg' );
+			remove_filter( 'image_strip_meta', '__return_true', 99 );
+			if ( ! is_wp_error( $saved ) && ! empty( $saved['path'] ) && file_exists( $saved['path'] ) ) {
+				return $saved['path'];
+			}
+		}
+		return new WP_Error( 'mediasmith_strip_failed', __( 'Could not make a clean copy of the image (GD or Imagick is needed), so nothing was sent.', 'mediasmith' ) );
 	}
 
 	/**
@@ -191,6 +286,10 @@ class MediaSmith_AI {
 		$post = get_post( $post_id );
 		if ( ! $post ) {
 			return new WP_Error( 'mediasmith_no_post', __( 'Post not found.', 'mediasmith' ) );
+		}
+		$consent = self::check_consent();
+		if ( is_wp_error( $consent ) ) {
+			return $consent;
 		}
 		$text = wp_strip_all_tags( strip_shortcodes( $post->post_content ), true );
 		if ( '' === trim( $text ) ) {

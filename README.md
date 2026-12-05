@@ -24,6 +24,8 @@ Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, rele
 - Stores old-to-new paths and serves **301 redirects** from old upload URLs, including chains (A to B to C becomes A to C).
 - **Dry-run preview table** before anything changes, and a **one-click undo** for every rename (files, metadata, references and redirects).
 - If a rename was made from a camera-style title, that title is replaced too, so an old filename can't linger in the title.
+- **Crash-safe journal.** A pending undo record is written before any file moves and finalised afterwards. If PHP dies part-way (fatal error, timeout, restart), the rename is put back automatically the next time an administrator opens the dashboard (after 10 minutes), or right away with `wp mediasmith recover`.
+- **Safety limits.** Only JPEG, PNG, GIF, WebP and AVIF files are renamed (never SVG, PDF or other files). Every path is checked with `realpath()` to stay inside the uploads folder. Files served by offload plugins (WP Offload Media, Media Cloud, or anything that returns true from the `mediasmith_is_offloaded` filter) are never renamed.
 
 ### Bulk work that is gentle on shared hosting
 - A Media Library bulk action (list view) and a **Media > MediaSmith** screen (tabs: Library, Queue, Undo log, Settings) with filters for *Missing alt text*, *Messy filenames* and *Excluded*.
@@ -43,6 +45,11 @@ For medical, legal and other sites where photos may show patients or clients:
 
 ![Privacy mode](docs/screenshots/06-privacy-mode.png)
 
+### What is sent to xAI
+Nothing is sent until an administrator ticks **Send images to xAI** under Settings (or you define `MEDIASMITH_XAI_CONSENT` as `true`). The consent records who agreed and when.
+
+When it is on, MediaSmith sends a **downscaled copy** of each image you process (768 pixels on the longest side), re-encoded so that **EXIF, GPS location, camera serials and other embedded data are removed**. The original file is never sent or changed. The site name, your optional "About this site" line and the title of the page the image is attached to go along as context. For meta descriptions, the page title and up to 3,000 characters of text are sent. See the xAI [terms of service](https://x.ai/legal/terms-of-service) and [privacy policy](https://x.ai/legal/privacy-policy).
+
 ## Requirements
 - WordPress 6.0 or later, PHP 7.4 or later.
 - An xAI API key from [console.x.ai](https://console.x.ai), unless you only use privacy mode.
@@ -56,9 +63,10 @@ For medical, legal and other sites where photos may show patients or clients:
    define( 'MEDIASMITH_XAI_KEY', 'xai-...' );
    ```
    An environment variable named `MEDIASMITH_XAI_KEY` works too. The key is never displayed after saving and is never written to logs.
-3. Optionally set the model (default `grok-4.7`, which accepts image input) and a one-line description of the business.
-4. On the **Library** tab, open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
-5. Every change appears in the **Undo log**.
+3. Tick **Send images to xAI** to allow API calls. Nothing is sent before this.
+4. Optionally set the model (default `grok-4.7`, which accepts image input) and a one-line description of the business.
+5. On the **Library** tab, open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
+6. Every change appears in the **Undo log**. Undo buttons send a POST request with a nonce.
 
 Take a full backup before the first bulk run on a live site.
 
@@ -79,6 +87,8 @@ wp mediasmith log                         # recent changes with their undo IDs
 wp mediasmith undo 42                     # undo one change
 wp mediasmith undo --all                  # undo everything, newest first
 wp mediasmith queue [status|process|clear]
+wp mediasmith recover [--dry-run] [--force]  # put back renames interrupted by a crash
+wp mediasmith consent [status|grant|revoke]  # consent to send images to xAI
 ```
 
 ## Screenshots
@@ -89,9 +99,10 @@ wp mediasmith queue [status|process|clear]
 | ![Undo log](docs/screenshots/04-undo-log.png) | ![Exclude a single image](docs/screenshots/07-exclude-field.png) |
 
 ## Developers
-- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted` and `mediasmith_references_updated`.
+- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, `mediasmith_raster_mimes`, `mediasmith_is_offloaded`, `mediasmith_analysis_max`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted`, `mediasmith_references_updated`, `mediasmith_rename_step` (journal checkpoints) and `mediasmith_analysis_image` (the stripped copy about to be sent).
 - An offline mock provider is used for tests: `define( 'MEDIASMITH_PROVIDER', 'mock' );`.
 - To run the end-to-end smoke test on a **throwaway** site, use `wp eval-file wp-content/plugins/mediasmith/tests/smoke-test.php`.
+- To build a WordPress.org-ready zip (no tests, docs or dev files), run `bin/build-zip.sh` (output in `dist/`).
 - For coding standards, run `composer install && composer lint` (WordPress Coding Standards plus PHPCompatibility for 7.4 and later).
 
 ## Uninstall

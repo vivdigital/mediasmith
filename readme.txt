@@ -8,15 +8,99 @@ Stable tag: 0.1.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
-AI alt text, meta descriptions and safe SEO renaming of messy media filenames, with redirects and undo. Powered by Grok.
+AI alt text and meta descriptions, plus safe SEO renaming of messy media filenames with redirects and one-click undo. Powered by Grok.
 
 == Description ==
 
-MediaSmith uses a vision model from the xAI API to write alt text, titles, captions and meta descriptions. It also renames messy files such as IMG_1234 copy (2).JPG to short, descriptive, lowercase names. Every reference is updated (including Elementor and serialized data), old URLs get 301 redirects, and every change can be undone.
+MediaSmith tidies your Media Library.
 
-Privacy mode sends nothing to the API and uses generic names and alt text templates, for medical and other sensitive sites.
+* **Alt text, titles, captions and descriptions** written by a Grok vision model from the xAI API. Alt text stays under 125 characters, never starts with "image of", and never names or identifies people.
+* **SEO renaming** of messy files such as `IMG_1234 copy (2).JPG` to short, descriptive, lowercase names. Every size and the original are renamed together.
+* **Every reference is updated**: post content, excerpts, post meta (including Elementor data), options and serialized data. Serialized data that holds PHP objects is skipped and reported, never corrupted.
+* **301 redirects** from old file URLs, so links from other sites and search results keep working.
+* **One-click undo** for every change, plus a crash-safe journal: if PHP stops in the middle of a rename, MediaSmith puts everything back.
+* **Meta descriptions** for posts and pages, saved to Rank Math, Yoast SEO, or MediaSmith's own tag.
+* **Privacy mode** for medical, legal and other sensitive sites: nothing is sent to the API, and files and alt text use your templates (for example "Patient result, view 3").
+* **Gentle background queue** for large libraries, in small, spaced-out batches (Action Scheduler when available, WP-Cron otherwise).
+* **WP-CLI**: `wp mediasmith alt|rename|meta|run|undo|log|queue|recover|consent`.
 
-This plugin sends image data to the xAI API (https://x.ai) only when privacy mode is off and you run MediaSmith on an image. See the xAI terms and privacy policy at https://x.ai/legal.
+Renames are limited to JPEG, PNG, GIF, WebP and AVIF files inside the uploads folder. SVG, PDF and other files are never renamed, and neither are files served from offload plugins such as WP Offload Media or Media Cloud.
+
+Built with Grok.
+
+== External services ==
+
+MediaSmith connects to the **xAI API** (`https://api.x.ai/v1/chat/completions`) to describe images and write meta descriptions. It is only used when all of these are true:
+
+1. You saved an xAI API key (or defined `MEDIASMITH_XAI_KEY`).
+2. You ticked "Send images to xAI" in Media > MediaSmith > Settings (or defined `MEDIASMITH_XAI_CONSENT`).
+3. Privacy mode is off and the image is not excluded.
+4. You run an action (or turned on the optional upload automation).
+
+What is sent:
+
+* For alt text and renames: a downscaled copy of the image (longest side 768 pixels), re-encoded so that EXIF, GPS location, camera and other embedded data are removed. The original file is never sent or changed. The site name, your optional "About this site" text and the title of the page the image is attached to are sent as context.
+* For meta descriptions: the page title and up to 3,000 characters of its text.
+
+Nothing is sent on page views. The API key is stored in a separate, non-autoloaded option and is never shown again or logged.
+
+xAI terms of service: https://x.ai/legal/terms-of-service
+xAI privacy policy: https://x.ai/legal/privacy-policy
+
+== Installation ==
+
+1. Upload the `mediasmith` folder to `/wp-content/plugins/`, or install the zip from Plugins > Add New > Upload Plugin.
+2. Activate MediaSmith.
+3. Go to Media > MediaSmith > Settings, add your xAI API key (from https://console.x.ai) and tick "Send images to xAI".
+4. Open the Library tab, pick a filter such as "Messy filenames", and run "Preview new names and alt text (dry run)" on a few rows first.
+
+To keep the key out of the database, add this to `wp-config.php` instead:
+
+`define( 'MEDIASMITH_XAI_KEY', 'your-key' );`
+
+To force privacy mode on a sensitive site:
+
+`define( 'MEDIASMITH_PRIVACY', true );`
+
+== Frequently Asked Questions ==
+
+= Will renaming break my images? =
+
+MediaSmith renames every size of the file together, updates every reference it can find (including Elementor and serialized data), and adds a 301 redirect from each old URL. If anything fails while moving files, it rolls back. If PHP stops part-way, the journal puts everything back the next time an administrator loads the dashboard, or when you run `wp mediasmith recover`.
+
+= Can I undo a rename? =
+
+Yes. Every rename, alt text change and meta description is listed under Media > MediaSmith > Undo log with an Undo button. Undo renames newest first.
+
+= Do redirects work on every server? =
+
+They work when requests for missing uploads reach WordPress, which is the default with Apache's WordPress .htaccess and the usual nginx `try_files` setup. If your server returns its own 404 for missing files in the uploads folder, add a rule that passes them to `index.php`.
+
+= Does it work with page caches and CDNs? =
+
+Page HTML is updated in the database. Clear your page cache after large renames so cached pages pick up the new file names. Old URLs redirect, so cached pages keep working in the meantime.
+
+= Does it identify people in photos? =
+
+No. The instructions sent with every image tell the model to describe objects and scenes only, and never to identify, name or guess anything personal about people.
+
+= What does it cost? =
+
+You pay xAI directly for API usage. Images are downscaled before sending to keep the cost per image low.
+
+= What happens when I delete the plugin? =
+
+By default the redirects and undo log are kept, so old URLs keep redirecting if you reinstall. Turn on "Delete all MediaSmith data on uninstall" in the settings to remove everything. Renamed files and written alt text are never changed back on uninstall.
+
+== Screenshots ==
+
+1. Library tab with messy filenames and a dry-run preview of new names.
+2. Library after renaming, with undo buttons.
+3. Background queue with progress.
+4. Undo log.
+5. Settings, including the consent switch and privacy mode.
+6. Privacy mode on.
+7. Exclude an image from the media edit screen.
 
 == Changelog ==
 

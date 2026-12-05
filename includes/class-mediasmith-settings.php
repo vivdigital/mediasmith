@@ -14,6 +14,7 @@ class MediaSmith_Settings {
 
 	const OPTION     = 'mediasmith_settings';
 	const KEY_OPTION = 'mediasmith_xai_key';
+	const CONSENT    = 'mediasmith_consent';
 
 	/**
 	 * Default settings.
@@ -114,6 +115,18 @@ class MediaSmith_Settings {
 			delete_option( self::KEY_OPTION );
 		}
 
+		// Consent is stored separately with who and when. Only the settings form (which
+		// sends consent_shown) can grant or withdraw it.
+		if ( ! empty( $input['consent_shown'] ) ) {
+			if ( ! empty( $input['consent'] ) ) {
+				if ( ! get_option( self::CONSENT ) ) {
+					self::grant_consent( get_current_user_id() );
+				}
+			} else {
+				delete_option( self::CONSENT );
+			}
+		}
+
 		return $out;
 	}
 
@@ -141,6 +154,45 @@ class MediaSmith_Settings {
 			return $key;
 		}
 		return (string) get_option( self::KEY_OPTION, '' );
+	}
+
+	/**
+	 * Whether the site owner agreed to send content to xAI.
+	 *
+	 * @return bool
+	 */
+	public static function has_consent() {
+		if ( defined( 'MEDIASMITH_XAI_CONSENT' ) ) {
+			return (bool) MEDIASMITH_XAI_CONSENT;
+		}
+		$consent = get_option( self::CONSENT );
+		return is_array( $consent ) && ! empty( $consent['time'] );
+	}
+
+	/**
+	 * Record consent.
+	 *
+	 * @param int $user_id User who agreed.
+	 */
+	public static function grant_consent( $user_id ) {
+		update_option(
+			self::CONSENT,
+			array(
+				'time' => time(),
+				'user' => (int) $user_id,
+			),
+			false
+		);
+	}
+
+	/**
+	 * Consent details for display.
+	 *
+	 * @return array|null { time, user }
+	 */
+	public static function consent_info() {
+		$consent = get_option( self::CONSENT );
+		return is_array( $consent ) ? $consent : null;
 	}
 
 	/**

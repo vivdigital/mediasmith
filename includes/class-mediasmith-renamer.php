@@ -133,6 +133,26 @@ class MediaSmith_Renamer {
 	}
 
 	/**
+	 * Every file must be a plain name inside the uploads folder.
+	 *
+	 * @param array $info From files().
+	 * @param array $map  Optional old => new map to check too.
+	 * @return true|WP_Error
+	 */
+	private static function check_files( array $info, array $map = array() ) {
+		$names = array_merge( $info['files'], array_values( $map ) );
+		if ( ! MediaSmith_Paths::inside_uploads( $info['dir'] . '/.' ) && ! MediaSmith_Paths::inside_uploads( path_join( $info['dir'], $info['main'] ) ) ) {
+			return new WP_Error( 'mediasmith_outside_uploads', __( 'The file is outside the uploads folder, so it is not renamed.', 'mediasmith' ) );
+		}
+		foreach ( $names as $name ) {
+			if ( ! MediaSmith_Paths::safe_basename( $name ) || ! MediaSmith_Paths::inside_uploads( path_join( $info['dir'], $name ) ) ) {
+				return new WP_Error( 'mediasmith_outside_uploads', __( 'The file is outside the uploads folder, so it is not renamed.', 'mediasmith' ) );
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Work out a rename without changing anything (dry run).
 	 *
 	 * @param int  $attachment_id Attachment.
@@ -147,7 +167,17 @@ class MediaSmith_Renamer {
 		if ( MediaSmith_Settings::is_excluded( $attachment_id ) ) {
 			return new WP_Error( 'mediasmith_excluded', __( 'This image is excluded from MediaSmith.', 'mediasmith' ) );
 		}
+		if ( ! MediaSmith_Paths::is_raster( $attachment_id ) ) {
+			return new WP_Error( 'mediasmith_not_raster', __( 'Only JPEG, PNG, GIF, WebP and AVIF images are renamed. SVG, PDF and other files are left alone.', 'mediasmith' ) );
+		}
+		if ( MediaSmith_Paths::is_offloaded( $attachment_id ) ) {
+			return new WP_Error( 'mediasmith_offloaded', __( 'This file is served from offloaded storage (for example S3), so it is not renamed.', 'mediasmith' ) );
+		}
 		$info = self::files( $attachment_id );
+		$safe = self::check_files( $info );
+		if ( is_wp_error( $safe ) ) {
+			return $safe;
+		}
 		if ( ! file_exists( path_join( $info['dir'], $info['main'] ) ) ) {
 			return new WP_Error( 'mediasmith_missing', __( 'The file is missing on disk.', 'mediasmith' ) );
 		}
@@ -227,6 +257,44 @@ class MediaSmith_Renamer {
 		$attachment_id = (int) $attachment_id;
 		$info          = self::files( $attachment_id );
 		$map           = $plan['map'];
+		$safe          = self::check_files( $info, $map );
+		if ( is_wp_error( $safe ) ) {
+			return $safe;
+		}
+
+		$old_attached = (string) get_post_meta( $attachment_id, '_wp_attached_file', true );
+		$old_meta     = wp_get_attachment_metadata( $attachment_id, true );
+		$old_backup   = get_post_meta( $attachment_id, '_wp_attachment_backup_sizes', true );
+		$new_attached = ( '' !== $info['rel_dir'] ? $info['rel_dir'] . '/' : '' ) . $map[ $info['main'] ];
+		$base         = self::uploads_path() . ( '' !== $info['rel_dir'] ? '/' . $info['rel_dir'] : '' );
+		$paths        = array();
+		foreach ( $map as $old => $new ) {
+			if ( $old !== $new ) {
+				$paths[] = array( $base . '/' . $old, $base . '/' . $new );
+			}
+		}
+		$old_title = (string) get_post_field( 'post_title', $attachment_id );
+
+		// 0. Journal first: if PHP dies mid-way, the pending entry lets us put everything back.
+		/* translators: 1: old file name, 2: new file name. */
+		$summary = sprintf( __( 'Renamed %1$s to %2$s', 'mediasmith' ), $info['original'], $map[ $info['original'] ] );
+		$data    = array(
+			'dir_rel'      => $info['rel_dir'],
+			'map'          => $map,
+			'old_attached' => $old_attached,
+			'new_attached' => $new_attached,
+			'old_meta'     => $old_meta,
+			'old_backup'   => $old_backup,
+			'paths'        => $paths,
+			'touched'      => array(),
+			'skipped'      => array(),
+			'old_title'    => null,
+			'title_before' => $old_title,
+		);
+		$log_id  = MediaSmith_DB::add_log( $attachment_id, 'rename', $summary, $data, 'pending' );
+		if ( ! $log_id ) {
+			return new WP_Error( 'mediasmith_journal', __( 'Could not write the undo journal, so nothing was renamed.', 'mediasmith' ) );
+		}
 
 		// 1. Files. Roll back on any failure.
 		$done = array();
@@ -243,18 +311,17 @@ class MediaSmith_Renamer {
 				foreach ( array_reverse( $done, true ) as $o => $n ) {
 					@rename( path_join( $info['dir'], $n ), path_join( $info['dir'], $o ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename
 				}
+				MediaSmith_DB::update_log( $log_id, null, 'failed' );
+				MediaSmith_DB::mark_reverted( $log_id );
 				/* translators: %s: file name. */
 				return new WP_Error( 'mediasmith_rename_failed', sprintf( __( 'Could not rename %s. Nothing was changed.', 'mediasmith' ), $old ) );
 			}
 			$done[ $old ] = $new;
+			self::step( 'file', $attachment_id, $log_id );
 		}
+		self::step( 'files_moved', $attachment_id, $log_id );
 
 		// 2. Attachment records.
-		$old_attached = (string) get_post_meta( $attachment_id, '_wp_attached_file', true );
-		$old_meta     = wp_get_attachment_metadata( $attachment_id, true );
-		$old_backup   = get_post_meta( $attachment_id, '_wp_attachment_backup_sizes', true );
-		$new_attached = ( '' !== $info['rel_dir'] ? $info['rel_dir'] . '/' : '' ) . $map[ $info['main'] ];
-
 		update_post_meta( $attachment_id, '_wp_attached_file', $new_attached );
 		if ( is_array( $old_meta ) ) {
 			update_post_meta( $attachment_id, '_wp_attachment_metadata', self::remap_meta( $old_meta, $map, $new_attached ) );
@@ -262,22 +329,18 @@ class MediaSmith_Renamer {
 		if ( is_array( $old_backup ) && $old_backup ) {
 			update_post_meta( $attachment_id, '_wp_attachment_backup_sizes', self::remap_sizes( $old_backup, $map ) );
 		}
+		self::step( 'meta_updated', $attachment_id, $log_id );
 
-		// 3. References and redirects.
-		$base    = self::uploads_path() . ( '' !== $info['rel_dir'] ? '/' . $info['rel_dir'] : '' );
+		// 3. References.
 		$pairs   = array();
 		$needles = array();
-		$paths   = array();
-		foreach ( $map as $old => $new ) {
-			if ( $old === $new ) {
-				continue;
-			}
-			$pairs     = array_merge( $pairs, MediaSmith_References::pairs_for( $base . '/' . $old, $base . '/' . $new ) );
-			$needles[] = $old;
-			$needles[] = rawurlencode( $old );
-			$paths[]   = array( $base . '/' . $old, $base . '/' . $new );
+		foreach ( $paths as $p ) {
+			$pairs     = array_merge( $pairs, MediaSmith_References::pairs_for( $p[0], $p[1] ) );
+			$needles[] = basename( $p[0] );
+			$needles[] = rawurlencode( basename( $p[0] ) );
 		}
 		$refs = MediaSmith_References::replace( $pairs, $needles );
+		self::step( 'references_updated', $attachment_id, $log_id );
 
 		$suggestion = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
 		if ( is_array( $suggestion ) ) {
@@ -286,7 +349,6 @@ class MediaSmith_Renamer {
 		}
 
 		// A title WordPress copied from the old filename goes too (it may hold a name).
-		$old_title = (string) get_post_field( 'post_title', $attachment_id );
 		$new_title = null;
 		if ( MediaSmith_Metadata::title_equals_filename( $old_title, $info['original'] ) || MediaSmith_Metadata::title_equals_filename( $old_title, $info['main'] ) ) {
 			if ( $plan['privacy'] ) {
@@ -306,26 +368,12 @@ class MediaSmith_Renamer {
 			);
 		}
 
-		/* translators: 1: old file name, 2: new file name. */
-		$summary = sprintf( __( 'Renamed %1$s to %2$s', 'mediasmith' ), $info['original'], $map[ $info['original'] ] );
-		$log_id  = MediaSmith_DB::add_log(
-			$attachment_id,
-			'rename',
-			$summary,
-			array(
-				'dir_rel'      => $info['rel_dir'],
-				'map'          => $map,
-				'old_attached' => $old_attached,
-				'new_attached' => $new_attached,
-				'old_meta'     => $old_meta,
-				'old_backup'   => $old_backup,
-				'paths'        => $paths,
-				'touched'      => $refs['touched'],
-				'skipped'      => $refs['skipped'],
-				'old_title'    => null === $new_title ? null : $old_title,
-			)
-		);
+		// 4. Redirects, then finalise the journal.
 		MediaSmith_Redirects::add( $paths, $attachment_id, $log_id );
+		$data['touched']   = $refs['touched'];
+		$data['skipped']   = $refs['skipped'];
+		$data['old_title'] = null === $new_title ? null : $old_title;
+		MediaSmith_DB::update_log( $log_id, $data, 'done' );
 
 		clean_post_cache( $attachment_id );
 		do_action( 'mediasmith_renamed', $attachment_id, $plan, $log_id );
@@ -334,6 +382,122 @@ class MediaSmith_Renamer {
 		$plan['references'] = $refs['count'];
 		$plan['skipped']    = $refs['skipped'];
 		return $plan;
+	}
+
+	/**
+	 * Journal checkpoint. Tests hook this to simulate a crash.
+	 *
+	 * @param string $step          Step name.
+	 * @param int    $attachment_id Attachment.
+	 * @param int    $log_id        Journal entry.
+	 */
+	private static function step( $step, $attachment_id, $log_id ) {
+		do_action( 'mediasmith_rename_step', $step, $attachment_id, $log_id );
+	}
+
+	/**
+	 * Put back a rename that was interrupted (PHP fatal, timeout, server restart).
+	 *
+	 * Files are moved back, attachment records restored, every reference to the
+	 * new names is pointed at the old names again, and redirects are removed.
+	 *
+	 * @param int $log_id Pending journal entry.
+	 * @return true|WP_Error
+	 */
+	public static function recover( $log_id ) {
+		$log = MediaSmith_DB::get_log( $log_id );
+		if ( ! $log || 'rename' !== $log->action || 'pending' !== $log->status ) {
+			return new WP_Error( 'mediasmith_no_log', __( 'No interrupted rename with that ID.', 'mediasmith' ) );
+		}
+		$id   = (int) $log->object_id;
+		$data = (array) $log->data;
+		$dir  = path_join( wp_get_upload_dir()['basedir'], (string) $data['dir_rel'] );
+		foreach ( (array) $data['map'] as $old => $new ) {
+			if ( ! MediaSmith_Paths::safe_basename( $old ) || ! MediaSmith_Paths::safe_basename( $new ) || ! MediaSmith_Paths::inside_uploads( path_join( $dir, $old ) ) ) {
+				return new WP_Error( 'mediasmith_outside_uploads', __( 'The journal points outside the uploads folder, so it was not used.', 'mediasmith' ) );
+			}
+		}
+
+		$problems = array();
+		foreach ( (array) $data['map'] as $old => $new ) {
+			if ( $old === $new ) {
+				continue;
+			}
+			$from = path_join( $dir, $new );
+			$to   = path_join( $dir, $old );
+			if ( file_exists( $from ) && ( ! file_exists( $to ) || strtolower( $old ) === strtolower( $new ) ) ) {
+				if ( ! @rename( $from, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename
+					$problems[] = $new;
+				}
+			}
+		}
+
+		update_post_meta( $id, '_wp_attached_file', $data['old_attached'] );
+		if ( is_array( $data['old_meta'] ) ) {
+			update_post_meta( $id, '_wp_attachment_metadata', $data['old_meta'] );
+		}
+		if ( is_array( $data['old_backup'] ) && $data['old_backup'] ) {
+			update_post_meta( $id, '_wp_attachment_backup_sizes', $data['old_backup'] );
+		}
+
+		// We do not know which rows were touched before the crash, so search for the new names.
+		$pairs   = array();
+		$needles = array();
+		foreach ( (array) $data['paths'] as $p ) {
+			$pairs     = array_merge( $pairs, MediaSmith_References::pairs_for( $p[1], $p[0] ) );
+			$needles[] = basename( $p[1] );
+			$needles[] = rawurlencode( basename( $p[1] ) );
+		}
+		MediaSmith_References::replace( $pairs, $needles );
+		MediaSmith_Redirects::remove_for_log( (int) $log_id, (array) $data['paths'] );
+
+		$suggestion = get_post_meta( $id, '_mediasmith_suggestion', true );
+		if ( is_array( $suggestion ) ) {
+			$suggestion['file'] = basename( (string) $data['old_attached'] );
+			update_post_meta( $id, '_mediasmith_suggestion', $suggestion );
+		}
+		if ( isset( $data['title_before'] ) && (string) get_post_field( 'post_title', $id ) !== (string) $data['title_before'] ) {
+			wp_update_post(
+				wp_slash(
+					array(
+						'ID'         => $id,
+						'post_title' => (string) $data['title_before'],
+					)
+				)
+			);
+		}
+
+		MediaSmith_DB::update_log( $log_id, null, 'recovered' );
+		MediaSmith_DB::mark_reverted( $log_id );
+		clean_post_cache( $id );
+		do_action( 'mediasmith_rename_reverted', $id, $log_id );
+		if ( $problems ) {
+			/* translators: %s: file names. */
+			return new WP_Error( 'mediasmith_partial', sprintf( __( 'Recovered, but these files could not be moved back: %s', 'mediasmith' ), implode( ', ', $problems ) ) );
+		}
+		return true;
+	}
+
+	/**
+	 * Recover every interrupted rename.
+	 *
+	 * @param int $min_age Only entries at least this many seconds old.
+	 * @return array { recovered: int, failed: string[] }
+	 */
+	public static function recover_all( $min_age = 600 ) {
+		$out = array(
+			'recovered' => 0,
+			'failed'    => array(),
+		);
+		foreach ( MediaSmith_DB::pending_logs( $min_age ) as $log ) {
+			$res = self::recover( (int) $log->id );
+			if ( is_wp_error( $res ) ) {
+				$out['failed'][] = '#' . (int) $log->id . ': ' . $res->get_error_message();
+			} else {
+				++$out['recovered'];
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -350,12 +514,20 @@ class MediaSmith_Renamer {
 		if ( (int) $log->reverted ) {
 			return new WP_Error( 'mediasmith_reverted', __( 'This change was already undone.', 'mediasmith' ) );
 		}
+		if ( 'pending' === $log->status ) {
+			return self::recover( $log_id );
+		}
 		$id   = (int) $log->object_id;
 		$data = $log->data;
 		if ( (string) get_post_meta( $id, '_wp_attached_file', true ) !== $data['new_attached'] ) {
 			return new WP_Error( 'mediasmith_changed', __( 'The file was changed again after this rename. Undo the newer change first.', 'mediasmith' ) );
 		}
 		$dir = path_join( wp_get_upload_dir()['basedir'], $data['dir_rel'] );
+		foreach ( $data['map'] as $old => $new ) {
+			if ( ! MediaSmith_Paths::safe_basename( $old ) || ! MediaSmith_Paths::safe_basename( $new ) || ! MediaSmith_Paths::inside_uploads( path_join( $dir, $new ) ) ) {
+				return new WP_Error( 'mediasmith_outside_uploads', __( 'The undo entry points outside the uploads folder, so it was not used.', 'mediasmith' ) );
+			}
+		}
 
 		foreach ( $data['map'] as $old => $new ) {
 			if ( $old !== $new && strtolower( $old ) !== strtolower( $new ) && file_exists( path_join( $dir, $old ) ) ) {

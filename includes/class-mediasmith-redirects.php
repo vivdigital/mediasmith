@@ -36,11 +36,14 @@ class MediaSmith_Redirects {
 			// Chains: A -> B, then B -> C becomes A -> C.
 			$wpdb->update( $table, array( 'new_path' => $p[1] ), array( 'new_path' => $p[0] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			// A file now living at a path that used to redirect should not redirect.
-			$wpdb->delete( $table, array( 'old_path' => $p[1] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->delete( $table, array( 'old_hash' => md5( $p[1] ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			// One rule per old path (unique key): the newest wins.
+			$wpdb->delete( $table, array( 'old_hash' => md5( $p[0] ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 				$table,
 				array(
 					'old_path'      => $p[0],
+					'old_hash'      => md5( $p[0] ),
 					'new_path'      => $p[1],
 					'attachment_id' => (int) $attachment_id,
 					'log_id'        => (int) $log_id,
@@ -49,7 +52,14 @@ class MediaSmith_Redirects {
 				)
 			);
 		}
-		wp_cache_delete( 'paths', 'mediasmith' );
+		self::flush();
+	}
+
+	/**
+	 * Invalidate cached lookups.
+	 */
+	public static function flush() {
+		wp_cache_delete( 'last_changed', 'mediasmith_redirects' );
 	}
 
 	/**
@@ -65,13 +75,13 @@ class MediaSmith_Redirects {
 		foreach ( $paths as $p ) {
 			$wpdb->update( $table, array( 'new_path' => $p[0] ), array( 'new_path' => $p[1] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			// The restored path holds a real file again, so no rule may redirect it.
-			$wpdb->delete( $table, array( 'old_path' => $p[0] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->delete( $table, array( 'old_hash' => md5( $p[0] ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
-		wp_cache_delete( 'paths', 'mediasmith' );
+		self::flush();
 	}
 
 	/**
-	 * Find a redirect target for a request path.
+	 * Find a redirect target for a request path. Read-only and cached.
 	 *
 	 * @param string $path Request path (no query string).
 	 * @return string|null New path.
@@ -80,13 +90,18 @@ class MediaSmith_Redirects {
 		global $wpdb;
 		$table = MediaSmith_DB::redirects_table();
 		$path  = (string) $path;
-		$try   = array_unique( array( $path, rawurldecode( $path ) ) );
-		foreach ( $try as $candidate ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, new_path FROM {$table} WHERE old_path = %s ORDER BY id DESC LIMIT 1", $candidate ) );
-			if ( $row ) {
-				$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET hits = hits + 1 WHERE id = %d", $row->id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				return $row->new_path;
+		$gen   = wp_cache_get_last_changed( 'mediasmith_redirects' );
+		foreach ( array_unique( array( $path, rawurldecode( $path ) ) ) as $candidate ) {
+			$hash   = md5( $candidate );
+			$key    = $hash . ':' . $gen;
+			$target = wp_cache_get( $key, 'mediasmith_redirects' );
+			if ( false === $target ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$target = (string) $wpdb->get_var( $wpdb->prepare( "SELECT new_path FROM {$table} WHERE old_hash = %s LIMIT 1", $hash ) );
+				wp_cache_set( $key, $target, 'mediasmith_redirects', HOUR_IN_SECONDS );
+			}
+			if ( '' !== $target ) {
+				return $target;
 			}
 		}
 		return null;
