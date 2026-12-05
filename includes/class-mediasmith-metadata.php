@@ -61,6 +61,14 @@ class MediaSmith_Metadata {
 		if ( self::title_equals_filename( $title, $file ) ) {
 			return true;
 		}
+		// A title left over from before a rename (including one that still has the old extension).
+		$log_id = MediaSmith_DB::latest_log_id( $attachment_id, 'rename' );
+		if ( $log_id ) {
+			$log = MediaSmith_DB::get_log( $log_id );
+			if ( $log && ! empty( $log->data['old_attached'] ) && self::title_equals_filename( $title, $log->data['old_attached'] ) ) {
+				return true;
+			}
+		}
 		return (bool) array_intersect( array( 'camera', 'uuid', 'digits' ), MediaSmith_Filename::problems( strtolower( $title ) . '.jpg' ) );
 	}
 

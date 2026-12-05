@@ -97,6 +97,17 @@ $check( ! MediaSmith_Metadata::title_equals_filename( 'Autumn Hills Beneath Moun
 $alt = MediaSmith_Metadata::apply_alt( $eid );
 $check( ! is_wp_error( $alt ) && isset( $alt['title'] ) && $base !== get_the_title( $eid ), 'title with extension replaced: ' . get_the_title( $eid ) );
 
+// A title that still matches the pre-rename filename (with extension) is cleaned on a later alt run.
+wp_update_post( array( 'ID' => $eid, 'post_title' => $base ) );
+clean_post_cache( $eid );
+$ren = MediaSmith_Renamer::rename( $eid, true );
+$check( ! is_wp_error( $ren ), 'rename for leftover-title test' );
+wp_update_post( array( 'ID' => $eid, 'post_title' => $base ) );
+clean_post_cache( $eid );
+$check( MediaSmith_Metadata::title_is_filename( $eid ), 'old filename title still detected after rename' );
+$alt2 = MediaSmith_Metadata::apply_alt( $eid );
+$check( ! is_wp_error( $alt2 ) && isset( $alt2['title'] ) && $base !== get_the_title( $eid ), 'leftover filename title replaced after rename' );
+
 
 $alt = MediaSmith_Metadata::apply_alt( $id );
 $val = get_post_meta( $id, '_wp_attachment_image_alt', true );
