@@ -1,0 +1,214 @@
+<?php
+/**
+ * AI facade: picks a provider, enforces privacy mode and cleans output.
+ *
+ * @package MediaSmith
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * AI facade.
+ */
+class MediaSmith_AI {
+
+	/**
+	 * Provider override (tests).
+	 *
+	 * @var MediaSmith_Provider|null
+	 */
+	private static $provider = null;
+
+	/**
+	 * Set a provider (tests).
+	 *
+	 * @param MediaSmith_Provider|null $provider Provider.
+	 */
+	public static function set_provider( $provider ) {
+		self::$provider = $provider;
+	}
+
+	/**
+	 * Current provider.
+	 *
+	 * @return MediaSmith_Provider
+	 */
+	public static function provider() {
+		if ( self::$provider ) {
+			return self::$provider;
+		}
+		$name = defined( 'MEDIASMITH_PROVIDER' ) ? MEDIASMITH_PROVIDER : 'xai';
+		if ( 'mock' === $name ) {
+			$provider = new MediaSmith_Provider_Mock();
+		} else {
+			$provider = new MediaSmith_Provider_XAI( MediaSmith_Settings::api_key(), MediaSmith_Settings::get( 'model' ) );
+		}
+		return apply_filters( 'mediasmith_provider', $provider );
+	}
+
+	/**
+	 * Whether AI calls are possible right now.
+	 *
+	 * @return bool
+	 */
+	public static function available() {
+		if ( MediaSmith_Settings::privacy_mode() ) {
+			return false;
+		}
+		if ( defined( 'MEDIASMITH_PROVIDER' ) && 'mock' === MEDIASMITH_PROVIDER ) {
+			return true;
+		}
+		return '' !== MediaSmith_Settings::api_key();
+	}
+
+	/**
+	 * Describe an attachment. Never sends anything in privacy mode or for excluded images.
+	 *
+	 * @param int $attachment_id Attachment ID.
+	 * @return array|WP_Error
+	 */
+	public static function describe_attachment( $attachment_id ) {
+		if ( MediaSmith_Settings::privacy_mode() ) {
+			return new WP_Error( 'mediasmith_privacy', __( 'Privacy mode is on, so images are never sent to the AI.', 'mediasmith' ) );
+		}
+		if ( MediaSmith_Settings::is_excluded( $attachment_id ) ) {
+			return new WP_Error( 'mediasmith_excluded', __( 'This image is excluded from MediaSmith.', 'mediasmith' ) );
+		}
+		if ( ! wp_attachment_is_image( $attachment_id ) ) {
+			return new WP_Error( 'mediasmith_not_image', __( 'Not an image.', 'mediasmith' ) );
+		}
+
+		$cached = get_post_meta( $attachment_id, '_mediasmith_suggestion', true );
+		if ( is_array( $cached ) && ! empty( $cached['alt'] ) && isset( $cached['file'] ) && basename( (string) get_attached_file( $attachment_id ) ) === $cached['file'] ) {
+			return $cached;
+		}
+
+		$file = self::analysis_file( $attachment_id );
+		if ( ! $file ) {
+			return new WP_Error( 'mediasmith_unreadable', __( 'Image file not found.', 'mediasmith' ) );
+		}
+
+		$parent = (int) wp_get_post_parent_id( $attachment_id );
+		$result = self::provider()->describe_image(
+			$file,
+			array(
+				'site_name'    => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
+				'site_context' => (string) MediaSmith_Settings::get( 'site_context' ),
+				'parent_title' => $parent ? get_the_title( $parent ) : '',
+			)
+		);
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		$clean         = self::clean( $result );
+		$clean['file'] = basename( (string) get_attached_file( $attachment_id ) );
+		update_post_meta( $attachment_id, '_mediasmith_suggestion', $clean );
+		return $clean;
+	}
+
+	/**
+	 * Pick a reasonably small rendition to send (saves tokens and bandwidth).
+	 *
+	 * @param int $attachment_id Attachment ID.
+	 * @return string|false
+	 */
+	public static function analysis_file( $attachment_id ) {
+		$full = get_attached_file( $attachment_id );
+		$meta = wp_get_attachment_metadata( $attachment_id );
+		if ( $full && is_array( $meta ) && ! empty( $meta['sizes'] ) ) {
+			foreach ( array( 'large', 'medium_large', 'medium' ) as $size ) {
+				if ( ! empty( $meta['sizes'][ $size ]['file'] ) ) {
+					$candidate = path_join( dirname( $full ), $meta['sizes'][ $size ]['file'] );
+					if ( is_readable( $candidate ) && preg_match( '/\.(jpe?g|png|webp)$/i', $candidate ) ) {
+						return $candidate;
+					}
+				}
+			}
+		}
+		return ( $full && is_readable( $full ) ) ? $full : false;
+	}
+
+	/**
+	 * Clean model output.
+	 *
+	 * @param array $raw Raw keys.
+	 * @return array
+	 */
+	public static function clean( array $raw ) {
+		$out = array();
+		foreach ( array( 'alt', 'title', 'caption', 'description', 'filename' ) as $key ) {
+			$value       = isset( $raw[ $key ] ) && is_scalar( $raw[ $key ] ) ? (string) $raw[ $key ] : '';
+			$value       = trim( wp_strip_all_tags( $value ) );
+			$out[ $key ] = preg_replace( '/\s+/', ' ', $value );
+		}
+		$out['alt'] = self::clean_alt( $out['alt'] );
+		return $out;
+	}
+
+	/**
+	 * Alt text rules: no "image of", under 125 characters.
+	 *
+	 * @param string $alt Alt.
+	 * @return string
+	 */
+	public static function clean_alt( $alt ) {
+		$alt = preg_replace( '/^(an?\s+)?(image|picture|photo|photograph|graphic)\s+(of|showing)\s+/i', '', trim( (string) $alt ) );
+		$alt = trim( $alt, " \t\n\r\0\x0B\"'" );
+		$alt = self::truncate( $alt, 124 );
+		return '' === $alt ? '' : ucfirst( $alt );
+	}
+
+	/**
+	 * Truncate at a word boundary.
+	 *
+	 * @param string $text Text.
+	 * @param int    $max  Max characters.
+	 * @return string
+	 */
+	public static function truncate( $text, $max ) {
+		$text = trim( (string) $text );
+		if ( mb_strlen( $text ) <= $max ) {
+			return $text;
+		}
+		$cut   = mb_substr( $text, 0, $max );
+		$words = preg_replace( '/\s+\S*$/u', '', $cut );
+		if ( is_string( $words ) && mb_strlen( $words ) > $max * 0.6 ) {
+			$cut = $words;
+		}
+		return rtrim( $cut, ' ,;:-' );
+	}
+
+	/**
+	 * Generate a meta description for a post.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return string|WP_Error
+	 */
+	public static function meta_description_for_post( $post_id ) {
+		if ( MediaSmith_Settings::privacy_mode() && ! apply_filters( 'mediasmith_privacy_allow_text_meta', false, $post_id ) ) {
+			return new WP_Error( 'mediasmith_privacy', __( 'Privacy mode is on, so page content is not sent to the AI.', 'mediasmith' ) );
+		}
+		$post = get_post( $post_id );
+		if ( ! $post ) {
+			return new WP_Error( 'mediasmith_no_post', __( 'Post not found.', 'mediasmith' ) );
+		}
+		$text = wp_strip_all_tags( strip_shortcodes( $post->post_content ), true );
+		if ( '' === trim( $text ) ) {
+			$text = (string) $post->post_excerpt;
+		}
+		$text   = mb_substr( preg_replace( '/\s+/', ' ', $text ), 0, 3000 );
+		$result = self::provider()->meta_description(
+			wp_strip_all_tags( get_the_title( $post ) ),
+			$text,
+			array(
+				'site_name'    => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
+				'site_context' => (string) MediaSmith_Settings::get( 'site_context' ),
+			)
+		);
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		$result = trim( wp_strip_all_tags( $result ), " \t\n\r\0\x0B\"'" );
+		return self::truncate( preg_replace( '/\s+/', ' ', $result ), 160 );
+	}
+}

@@ -1,0 +1,307 @@
+<?php
+/**
+ * Alt text, title, caption, description and page meta descriptions.
+ *
+ * @package MediaSmith
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Metadata writer.
+ */
+class MediaSmith_Metadata {
+
+	/**
+	 * Hooks.
+	 */
+	public static function init() {
+		add_filter( 'wp_generate_attachment_metadata', array( __CLASS__, 'on_upload' ), 99, 2 );
+		add_filter( 'attachment_fields_to_edit', array( __CLASS__, 'exclude_field' ), 10, 2 );
+		add_filter( 'attachment_fields_to_save', array( __CLASS__, 'save_exclude_field' ), 10, 2 );
+		add_action( 'wp_head', array( __CLASS__, 'print_meta_description' ), 2 );
+	}
+
+	/**
+	 * Queue new uploads when the upload options are on. Both are off by default.
+	 *
+	 * @param array $metadata      Metadata.
+	 * @param int   $attachment_id Attachment.
+	 * @return array
+	 */
+	public static function on_upload( $metadata, $attachment_id ) {
+		$alt    = (bool) MediaSmith_Settings::get( 'auto_alt_on_upload' );
+		$rename = (bool) MediaSmith_Settings::get( 'rename_on_upload' );
+		if ( ( $alt || $rename ) && wp_attachment_is_image( $attachment_id ) ) {
+			$tasks = array();
+			if ( $rename ) {
+				$tasks[] = 'rename';
+			}
+			if ( $alt ) {
+				$tasks[] = 'alt';
+			}
+			MediaSmith_Queue::enqueue( array( (int) $attachment_id ), $tasks, array( 'delay' => 5 ) );
+		}
+		return $metadata;
+	}
+
+	/**
+	 * Whether an attachment title is just the filename WordPress copied in.
+	 *
+	 * @param int $attachment_id Attachment.
+	 * @return bool
+	 */
+	public static function title_is_filename( $attachment_id ) {
+		$title = (string) get_post_field( 'post_title', $attachment_id );
+		if ( '' === trim( $title ) ) {
+			return true;
+		}
+		$stem = pathinfo( (string) get_post_meta( $attachment_id, '_wp_attached_file', true ), PATHINFO_FILENAME );
+		$norm = static function ( $s ) {
+			return preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $s ) );
+		};
+		if ( $norm( $title ) === $norm( preg_replace( '/-(scaled|rotated)$/', '', $stem ) ) ) {
+			return true;
+		}
+		return (bool) array_intersect( array( 'camera', 'uuid', 'digits' ), MediaSmith_Filename::problems( strtolower( $title ) . '.jpg' ) );
+	}
+
+	/**
+	 * Generate and apply image metadata.
+	 *
+	 * @param int       $attachment_id Attachment.
+	 * @param bool|null $overwrite     Overwrite existing values (null = setting).
+	 * @param bool      $dry_run       Only return what would change.
+	 * @return array|WP_Error Changes: field => [old, new].
+	 */
+	public static function apply_alt( $attachment_id, $overwrite = null, $dry_run = false ) {
+		$attachment_id = (int) $attachment_id;
+		if ( ! wp_attachment_is_image( $attachment_id ) ) {
+			return new WP_Error( 'mediasmith_not_image', __( 'Not an image.', 'mediasmith' ) );
+		}
+		if ( MediaSmith_Settings::is_excluded( $attachment_id ) ) {
+			return new WP_Error( 'mediasmith_excluded', __( 'This image is excluded from MediaSmith.', 'mediasmith' ) );
+		}
+		$overwrite = null === $overwrite ? (bool) MediaSmith_Settings::get( 'overwrite' ) : (bool) $overwrite;
+		$post      = get_post( $attachment_id );
+		$current   = array(
+			'alt'         => (string) get_post_meta( $attachment_id, '_wp_attachment_image_alt', true ),
+			'title'       => (string) $post->post_title,
+			'caption'     => (string) $post->post_excerpt,
+			'description' => (string) $post->post_content,
+		);
+
+		if ( MediaSmith_Settings::privacy_mode() ) {
+			$n      = MediaSmith_Filename::view_number( $attachment_id );
+			$alt    = strtr( (string) MediaSmith_Settings::get( 'privacy_alt' ), array( '{n}' => (string) $n ) );
+			$wanted = array( 'alt' => MediaSmith_AI::truncate( $alt, 124 ) );
+		} else {
+			$s = MediaSmith_AI::describe_attachment( $attachment_id );
+			if ( is_wp_error( $s ) ) {
+				update_post_meta( $attachment_id, '_mediasmith_last_error', $s->get_error_message() );
+				return $s;
+			}
+			$wanted = array( 'alt' => $s['alt'] );
+			if ( MediaSmith_Settings::get( 'generate_title' ) ) {
+				$wanted['title'] = $s['title'];
+			}
+			if ( MediaSmith_Settings::get( 'generate_caption' ) ) {
+				$wanted['caption'] = $s['caption'];
+			}
+			if ( MediaSmith_Settings::get( 'generate_desc' ) ) {
+				$wanted['description'] = $s['description'];
+			}
+		}
+
+		$changes = array();
+		foreach ( $wanted as $field => $value ) {
+			if ( '' === $value ) {
+				continue;
+			}
+			$empty = '' === trim( $current[ $field ] ) || ( 'title' === $field && self::title_is_filename( $attachment_id ) );
+			if ( ( $empty || $overwrite ) && $value !== $current[ $field ] ) {
+				$changes[ $field ] = array( $current[ $field ], $value );
+			}
+		}
+		if ( $dry_run || empty( $changes ) ) {
+			return $changes;
+		}
+
+		if ( isset( $changes['alt'] ) ) {
+			update_post_meta( $attachment_id, '_wp_attachment_image_alt', $changes['alt'][1] );
+		}
+		$postarr = array( 'ID' => $attachment_id );
+		$map     = array(
+			'title'       => 'post_title',
+			'caption'     => 'post_excerpt',
+			'description' => 'post_content',
+		);
+		foreach ( $map as $field => $col ) {
+			if ( isset( $changes[ $field ] ) ) {
+				$postarr[ $col ] = $changes[ $field ][1];
+			}
+		}
+		if ( count( $postarr ) > 1 ) {
+			wp_update_post( wp_slash( $postarr ) );
+		}
+		delete_post_meta( $attachment_id, '_mediasmith_last_error' );
+
+		/* translators: %s: alt text. */
+		$summary = isset( $changes['alt'] ) ? sprintf( __( 'Alt text: %s', 'mediasmith' ), $changes['alt'][1] ) : __( 'Updated image details', 'mediasmith' );
+		MediaSmith_DB::add_log( $attachment_id, 'alt', $summary, array( 'changes' => $changes ) );
+		return $changes;
+	}
+
+	/**
+	 * Where meta descriptions are stored on this site.
+	 *
+	 * @return string Meta key.
+	 */
+	public static function meta_key() {
+		if ( defined( 'RANK_MATH_VERSION' ) || class_exists( 'RankMath' ) ) {
+			return 'rank_math_description';
+		}
+		if ( defined( 'WPSEO_VERSION' ) ) {
+			return '_yoast_wpseo_metadesc';
+		}
+		return '_mediasmith_meta_description';
+	}
+
+	/**
+	 * Generate and save a meta description for a post or page.
+	 *
+	 * @param int       $post_id   Post.
+	 * @param bool|null $overwrite Overwrite existing (null = setting).
+	 * @param bool      $dry_run   Only return the text.
+	 * @return array|WP_Error [old, new] or empty array when skipped.
+	 */
+	public static function apply_meta_description( $post_id, $overwrite = null, $dry_run = false ) {
+		$post_id   = (int) $post_id;
+		$overwrite = null === $overwrite ? (bool) MediaSmith_Settings::get( 'overwrite' ) : (bool) $overwrite;
+		$key       = self::meta_key();
+		$old       = (string) get_post_meta( $post_id, $key, true );
+		if ( '' !== trim( $old ) && ! $overwrite ) {
+			return array();
+		}
+		$new = MediaSmith_AI::meta_description_for_post( $post_id );
+		if ( is_wp_error( $new ) ) {
+			return $new;
+		}
+		if ( '' === $new || $new === $old ) {
+			return array();
+		}
+		if ( ! $dry_run ) {
+			update_post_meta( $post_id, $key, wp_slash( $new ) );
+			MediaSmith_DB::add_log(
+				$post_id,
+				'meta',
+				/* translators: %s: meta description. */
+				sprintf( __( 'Meta description: %s', 'mediasmith' ), $new ),
+				array(
+					'key' => $key,
+					'old' => $old,
+					'new' => $new,
+				)
+			);
+		}
+		return array( $old, $new );
+	}
+
+	/**
+	 * Undo an alt or meta change.
+	 *
+	 * @param int $log_id Log.
+	 * @return true|WP_Error
+	 */
+	public static function revert( $log_id ) {
+		$log = MediaSmith_DB::get_log( $log_id );
+		if ( ! $log || ! in_array( $log->action, array( 'alt', 'meta' ), true ) ) {
+			return new WP_Error( 'mediasmith_no_log', __( 'Undo entry not found.', 'mediasmith' ) );
+		}
+		if ( (int) $log->reverted ) {
+			return new WP_Error( 'mediasmith_reverted', __( 'This change was already undone.', 'mediasmith' ) );
+		}
+		$id = (int) $log->object_id;
+		if ( 'meta' === $log->action ) {
+			if ( '' === $log->data['old'] ) {
+				delete_post_meta( $id, $log->data['key'] );
+			} else {
+				update_post_meta( $id, $log->data['key'], wp_slash( $log->data['old'] ) );
+			}
+		} else {
+			$changes = (array) $log->data['changes'];
+			if ( isset( $changes['alt'] ) ) {
+				update_post_meta( $id, '_wp_attachment_image_alt', wp_slash( $changes['alt'][0] ) );
+			}
+			$postarr = array( 'ID' => $id );
+			foreach ( array(
+				'title'       => 'post_title',
+				'caption'     => 'post_excerpt',
+				'description' => 'post_content',
+			) as $field => $col ) {
+				if ( isset( $changes[ $field ] ) ) {
+					$postarr[ $col ] = $changes[ $field ][0];
+				}
+			}
+			if ( count( $postarr ) > 1 ) {
+				wp_update_post( wp_slash( $postarr ) );
+			}
+		}
+		MediaSmith_DB::mark_reverted( $log_id );
+		return true;
+	}
+
+	/**
+	 * Print our own meta description only when no SEO plugin handles it.
+	 */
+	public static function print_meta_description() {
+		if ( '_mediasmith_meta_description' !== self::meta_key() || ! is_singular() ) {
+			return;
+		}
+		$desc = (string) get_post_meta( get_queried_object_id(), '_mediasmith_meta_description', true );
+		if ( '' !== $desc ) {
+			echo '<meta name="description" content="' . esc_attr( $desc ) . '" />' . "\n";
+		}
+	}
+
+	/**
+	 * Per-image exclude checkbox in the media modal and edit screen.
+	 *
+	 * @param array   $fields Fields.
+	 * @param WP_Post $post   Attachment.
+	 * @return array
+	 */
+	public static function exclude_field( $fields, $post ) {
+		if ( ! current_user_can( 'edit_post', $post->ID ) ) {
+			return $fields;
+		}
+		$name                         = 'attachments[' . (int) $post->ID . '][mediasmith_exclude]';
+		$checked                      = MediaSmith_Settings::is_excluded( $post->ID );
+		$fields['mediasmith_exclude'] = array(
+			'label' => __( 'MediaSmith', 'mediasmith' ),
+			'input' => 'html',
+			'html'  => '<input type="hidden" name="' . esc_attr( $name ) . '" value="0" />'
+				. '<label><input type="checkbox" name="' . esc_attr( $name ) . '" value="1"' . checked( $checked, true, false ) . ' /> '
+				. esc_html__( 'Exclude this image (no AI, no rename)', 'mediasmith' ) . '</label>',
+		);
+		return $fields;
+	}
+
+	/**
+	 * Save the exclude checkbox.
+	 *
+	 * @param array $post       Post data.
+	 * @param array $attachment Attachment fields.
+	 * @return array
+	 */
+	public static function save_exclude_field( $post, $attachment ) {
+		if ( isset( $attachment['mediasmith_exclude'] ) && current_user_can( 'edit_post', $post['ID'] ) ) {
+			if ( '1' === (string) $attachment['mediasmith_exclude'] ) {
+				update_post_meta( $post['ID'], '_mediasmith_exclude', 1 );
+			} else {
+				delete_post_meta( $post['ID'], '_mediasmith_exclude' );
+			}
+		}
+		return $post;
+	}
+}

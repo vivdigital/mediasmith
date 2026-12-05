@@ -1,0 +1,104 @@
+# MediaSmith
+
+**AI alt text, meta descriptions and SEO-friendly file renaming for the WordPress Media Library. Powered by Grok.**
+
+MediaSmith looks at each image with a vision model from xAI's Grok API and writes useful alt text, titles, captions and descriptions. It also turns messy names like `IMG_4823 copy (2).JPG`, `DSC01234.JPG`, `Screenshot 2026-11-30 at 10.15.22 AM.png` or a random UUID into short, descriptive, lowercase names like `red-brick-paver-patio-fire-pit.jpg`. It updates every reference on the site, redirects the old URLs, and keeps an undo log, so a rename never breaks a page.
+
+Built by [VIV Digital](https://vivdigi.com) for the WordPress sites we run, released under the MIT license.
+
+![Messy filenames with a dry-run preview](docs/screenshots/01-media-messy-dry-run.png)
+
+## Features
+
+### AI metadata
+- Alt text under 125 characters that never starts with "image of", plus an optional title, caption and description.
+- Meta descriptions for posts and pages (about 150 to 160 characters). These are written to **Rank Math** (`rank_math_description`) when it is active, to Yoast when Yoast is active, and otherwise printed by MediaSmith itself.
+- Existing values are never replaced unless you choose **Overwrite**. Titles that are just the camera filename count as empty.
+- The prompt tells the model to describe objects, products, places and scenes, and **never to identify or name people**.
+
+### SEO rename
+- Detects messy names: spaces, uppercase, camera prefixes (`IMG_`, `DSC`, `PXL_`, `Screenshot`, `WhatsApp Image`...), UUIDs and hashes, `copy`/`(2)` suffixes, and names that are mostly numbers.
+- Builds a unique, lowercase, hyphenated slug of up to 60 characters from the vision description, with a lowercase extension.
+- Renames the original, every intermediate size, the `-scaled` version, any WebP sources and image-editor backups, then updates `_wp_attached_file` and `_wp_attachment_metadata`.
+- Updates references in `post_content` and excerpts, Elementor `_elementor_data` (JSON-escaped URLs), other post meta, and options. Serialized data is unserialized, updated and re-serialized safely. Values that contain PHP objects are skipped and reported, never corrupted. Elementor CSS and element caches are cleared.
+- Stores old-to-new paths and serves **301 redirects** from old upload URLs, including chains (A to B to C becomes A to C).
+- **Dry-run preview table** before anything changes, and a **one-click undo** for every rename (files, metadata, references and redirects).
+- If a rename was made from a camera-style title, that title is replaced too, so an old filename can't linger in the title.
+
+### Bulk work that is gentle on shared hosting
+- A Media Library bulk action (list view) and a **Tools > MediaSmith** screen with filters for *Missing alt text*, *Messy filenames* and *Excluded*.
+- Up to 10 selected rows run right away. Bigger jobs go to a background queue, which uses **Action Scheduler** when it is available (WooCommerce, Rank Math and others bundle it) and **WP-Cron** otherwise. Batches are small (3 by default) with a configurable delay between them (60 seconds by default).
+- WP-CLI commands (see below).
+
+### On upload (both off by default)
+- Auto alt text for new uploads.
+- Rename messy filenames on upload.
+
+### Privacy mode
+For medical, legal and other sites where photos may show patients or clients:
+- A site-wide setting, or `define( 'MEDIASMITH_PRIVACY', true );` in `wp-config.php` (the constant wins and locks the setting).
+- When it is on, **no image and no page content is sent to any API**.
+- Renames use a generic pattern, `{site}-{parent}-view-{n}` by default. Alt text uses a template, `Patient result, view {n}` by default.
+- Single images can be excluded from all MediaSmith processing with a checkbox on the media edit screen and in the media modal.
+
+![Privacy mode](docs/screenshots/05-privacy-mode.png)
+
+## Requirements
+- WordPress 6.0 or later, PHP 7.4 or later.
+- An xAI API key from [console.x.ai](https://console.x.ai), unless you only use privacy mode.
+- For 301 redirects, requests for missing files under `/wp-content/uploads/` must reach WordPress. This works with the standard Apache `.htaccess` and the usual nginx `try_files ... /index.php` setup. If your server returns its own 404 for missing static files, add a fallback to `index.php` for the uploads folder.
+
+## Setup
+1. Download or clone this repository into `wp-content/plugins/mediasmith` and activate **MediaSmith**.
+2. Go to **Tools > MediaSmith > Settings** and paste your xAI API key. You can also keep it out of the database:
+   ```php
+   // wp-config.php
+   define( 'MEDIASMITH_XAI_KEY', 'xai-...' );
+   ```
+   An environment variable named `MEDIASMITH_XAI_KEY` works too. The key is never displayed after saving and is never written to logs.
+3. Optionally set the model (default `grok-4.7`, which accepts image input) and a one-line description of the business.
+4. Open the **Messy filenames** filter, select a few rows and run **Preview new names and alt text (dry run)**. Check the proposed names, then run **SEO rename** or **Rename and alt text**.
+5. Every change appears in the **Undo log**.
+
+Take a full backup before the first bulk run on a live site.
+
+![Settings](docs/screenshots/04-settings.png)
+
+## WP-CLI
+
+```bash
+wp mediasmith rename --dry-run            # preview new names for messy files
+wp mediasmith rename --limit=20           # rename up to 20 messy files
+wp mediasmith rename 123 124 --force      # rename specific images even if tidy
+wp mediasmith alt --dry-run --limit=10    # preview alt text for images missing it
+wp mediasmith alt --all --overwrite       # regenerate everything
+wp mediasmith meta --dry-run              # meta descriptions for posts and pages missing one
+wp mediasmith run --dry-run --limit=10    # rename, then alt text, in one pass
+wp mediasmith run --queue                 # same, through the background queue
+wp mediasmith log                         # recent changes with their undo IDs
+wp mediasmith undo 42                     # undo one change
+wp mediasmith queue [status|process|clear]
+```
+
+## Screenshots
+
+| | |
+|---|---|
+| ![After rename](docs/screenshots/02-media-after-rename.png) | ![Undo log](docs/screenshots/03-undo-log.png) |
+| ![Exclude a single image](docs/screenshots/06-exclude-field.png) | ![Dry run](docs/screenshots/01-media-messy-dry-run.png) |
+
+## Developers
+- Hooks: `mediasmith_capability` (default `manage_options`), `mediasmith_provider` (swap the AI provider), `mediasmith_filename_problems`, `mediasmith_skip_meta_keys`, `mediasmith_meta_post_types`, `mediasmith_privacy_allow_text_meta`, and the actions `mediasmith_renamed`, `mediasmith_rename_reverted` and `mediasmith_references_updated`.
+- An offline mock provider is used for tests: `define( 'MEDIASMITH_PROVIDER', 'mock' );`.
+- To run the end-to-end smoke test on a **throwaway** site, use `wp eval-file wp-content/plugins/mediasmith/tests/smoke-test.php`.
+- For coding standards, run `composer install && composer lint` (WordPress Coding Standards plus PHPCompatibility for 7.4 and later).
+
+## Uninstall
+Deleting the plugin removes its settings, the stored API key, the queue and its two tables (undo log and redirects). Renamed files and the metadata that was already written stay in place. If you still need the old URLs to redirect, keep the plugin active.
+
+## License
+MIT. Copyright (c) 2026 VIV Digital. See [LICENSE](LICENSE).
+
+"Grok" is a trademark of xAI. MediaSmith is an independent plugin that uses the xAI API and isn't affiliated with or endorsed by xAI.
+
+Built with Grok.

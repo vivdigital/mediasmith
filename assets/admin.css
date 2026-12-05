@@ -1,0 +1,17 @@
+/* MediaSmith admin. Plain WP admin look; no text shadows. */
+.mediasmith .mediasmith-status { background: #fff; border: 1px solid #c3c4c7; padding: 4px 12px; margin: 12px 0; }
+.mediasmith .mediasmith-inline { margin: 0 0 8px; }
+.mediasmith .mediasmith-badge { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #f0f0f1; border: 1px solid #c3c4c7; font-size: 12px; }
+.mediasmith .mediasmith-badge-ok { background: #edfaef; border-color: #68de7c; }
+.mediasmith .mediasmith-badge-warn { background: #fcf9e8; border-color: #dba617; }
+.mediasmith .mediasmith-badge-privacy { background: #f0f6fc; border-color: #72aee6; }
+.mediasmith .mediasmith-tag { display: inline-block; margin-top: 4px; padding: 0 6px; background: #fcf0f1; color: #8a2424; border-radius: 3px; font-size: 11px; }
+.mediasmith .mediasmith-muted { color: #646970; }
+.mediasmith .mediasmith-missing { color: #b32d2e; font-weight: 600; }
+.mediasmith .mediasmith-error { color: #b32d2e; }
+.mediasmith .mediasmith-table .column-thumb { width: 70px; }
+.mediasmith .mediasmith-table .column-thumb img { width: 60px; height: 60px; object-fit: cover; }
+.mediasmith .column-actions { width: 110px; }
+.mediasmith .column-date { width: 160px; }
+.mediasmith .column-type { width: 70px; }
+.mediasmith code { word-break: break-all; }

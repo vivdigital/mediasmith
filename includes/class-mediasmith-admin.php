@@ -1,0 +1,763 @@
+<?php
+/**
+ * Admin screens: Tools > MediaSmith, Media Library bulk actions, settings.
+ *
+ * @package MediaSmith
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Admin UI.
+ */
+class MediaSmith_Admin {
+
+	const PAGE        = 'mediasmith';
+	const RUN_NOW_MAX = 10;
+	const PER_PAGE    = 20;
+
+	/**
+	 * Hooks.
+	 */
+	public static function init() {
+		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
+		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
+		add_action( 'admin_post_mediasmith_bulk', array( __CLASS__, 'handle_bulk' ) );
+		add_action( 'admin_post_mediasmith_undo', array( __CLASS__, 'handle_undo' ) );
+		add_action( 'admin_post_mediasmith_queue', array( __CLASS__, 'handle_queue_control' ) );
+		add_filter( 'bulk_actions-upload', array( __CLASS__, 'library_bulk_actions' ) );
+		add_filter( 'handle_bulk_actions-upload', array( __CLASS__, 'library_bulk_handler' ), 10, 3 );
+		add_action( 'admin_notices', array( __CLASS__, 'notices' ) );
+		add_filter( 'plugin_action_links_' . plugin_basename( MEDIASMITH_FILE ), array( __CLASS__, 'action_links' ) );
+	}
+
+	/**
+	 * Tools menu entry.
+	 */
+	public static function menu() {
+		add_management_page( __( 'MediaSmith', 'mediasmith' ), __( 'MediaSmith', 'mediasmith' ), MediaSmith_Plugin::capability(), self::PAGE, array( __CLASS__, 'render' ) );
+	}
+
+	/**
+	 * Settings link on the Plugins screen.
+	 *
+	 * @param array $links Links.
+	 * @return array
+	 */
+	public static function action_links( $links ) {
+		array_unshift( $links, '<a href="' . esc_url( self::url( array( 'tab' => 'settings' ) ) ) . '">' . esc_html__( 'Settings', 'mediasmith' ) . '</a>' );
+		return $links;
+	}
+
+	/**
+	 * Admin URL helper.
+	 *
+	 * @param array $args Query args.
+	 * @return string
+	 */
+	public static function url( array $args = array() ) {
+		return add_query_arg( array_merge( array( 'page' => self::PAGE ), $args ), admin_url( 'tools.php' ) );
+	}
+
+	/**
+	 * CSS.
+	 *
+	 * @param string $hook Hook suffix.
+	 */
+	public static function assets( $hook ) {
+		if ( 'tools_page_' . self::PAGE === $hook ) {
+			wp_enqueue_style( 'mediasmith-admin', MEDIASMITH_URL . 'assets/admin.css', array(), MEDIASMITH_VERSION );
+		}
+	}
+
+	/**
+	 * Register the settings option.
+	 */
+	public static function register_settings() {
+		register_setting(
+			'mediasmith',
+			MediaSmith_Settings::OPTION,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( 'MediaSmith_Settings', 'sanitize' ),
+				'default'           => MediaSmith_Settings::defaults(),
+			)
+		);
+	}
+
+	/**
+	 * One-time notice for the current user.
+	 *
+	 * @param string $message Message.
+	 * @param string $type    success|error|warning|info.
+	 */
+	private static function flash( $message, $type = 'success' ) {
+		set_transient(
+			'mediasmith_notice_' . get_current_user_id(),
+			array(
+				'message' => $message,
+				'type'    => $type,
+			),
+			60
+		);
+	}
+
+	/**
+	 * Print notices.
+	 */
+	public static function notices() {
+		$notice = get_transient( 'mediasmith_notice_' . get_current_user_id() );
+		if ( $notice ) {
+			delete_transient( 'mediasmith_notice_' . get_current_user_id() );
+			printf( '<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>', esc_attr( $notice['type'] ), wp_kses_post( $notice['message'] ) );
+		}
+	}
+
+	/**
+	 * Media Library bulk actions (list view).
+	 *
+	 * @param array $actions Actions.
+	 * @return array
+	 */
+	public static function library_bulk_actions( $actions ) {
+		if ( MediaSmith_Plugin::current_user_can() ) {
+			$actions['mediasmith_preview'] = __( 'MediaSmith: preview names (dry run)', 'mediasmith' );
+			$actions['mediasmith_alt']     = __( 'MediaSmith: generate alt text', 'mediasmith' );
+			$actions['mediasmith_rename']  = __( 'MediaSmith: SEO rename', 'mediasmith' );
+		}
+		return $actions;
+	}
+
+	/**
+	 * Handle Media Library bulk actions by queueing them.
+	 *
+	 * @param string $redirect Redirect URL.
+	 * @param string $action   Action.
+	 * @param int[]  $ids      IDs.
+	 * @return string
+	 */
+	public static function library_bulk_handler( $redirect, $action, $ids ) {
+		$tasks = array(
+			'mediasmith_preview' => array( 'preview' ),
+			'mediasmith_alt'     => array( 'alt' ),
+			'mediasmith_rename'  => array( 'rename' ),
+		);
+		if ( ! isset( $tasks[ $action ] ) || ! MediaSmith_Plugin::current_user_can() ) {
+			return $redirect;
+		}
+		$count = MediaSmith_Queue::enqueue( array_map( 'intval', (array) $ids ), $tasks[ $action ] );
+		/* translators: %d: number of items. */
+		self::flash( sprintf( _n( 'MediaSmith queued %d item. It runs in small background batches.', 'MediaSmith queued %d items. They run in small background batches.', $count, 'mediasmith' ), $count ) . ' <a href="' . esc_url( self::url() ) . '">' . esc_html__( 'View progress', 'mediasmith' ) . '</a>' );
+		return $redirect;
+	}
+
+	/**
+	 * Bulk form on the Tools screen.
+	 */
+	public static function handle_bulk() {
+		if ( ! MediaSmith_Plugin::current_user_can() ) {
+			wp_die( esc_html__( 'You do not have permission to do that.', 'mediasmith' ), 403 );
+		}
+		check_admin_referer( 'mediasmith_bulk' );
+
+		$action    = isset( $_POST['ms_action'] ) ? sanitize_key( wp_unslash( $_POST['ms_action'] ) ) : '';
+		$ids       = isset( $_POST['ids'] ) ? array_map( 'absint', (array) wp_unslash( $_POST['ids'] ) ) : array();
+		$overwrite = ! empty( $_POST['overwrite'] );
+		$force     = ! empty( $_POST['force'] );
+		$scope     = isset( $_POST['scope'] ) ? sanitize_key( wp_unslash( $_POST['scope'] ) ) : 'selected';
+		$filter    = isset( $_POST['filter'] ) ? sanitize_key( wp_unslash( $_POST['filter'] ) ) : 'all';
+		$back      = self::url( array( 'filter' => $filter ) );
+
+		$tasks = array(
+			'preview'    => array( 'preview' ),
+			'alt'        => array( 'alt' ),
+			'rename'     => array( 'rename' ),
+			'alt_rename' => array( 'rename', 'alt' ),
+			'meta'       => array( 'meta' ),
+		);
+		if ( ! isset( $tasks[ $action ] ) ) {
+			self::flash( __( 'Choose an action.', 'mediasmith' ), 'warning' );
+			wp_safe_redirect( $back );
+			exit;
+		}
+
+		if ( 'meta' === $action ) {
+			$ids   = self::posts_missing_meta( $overwrite );
+			$scope = 'all';
+		} elseif ( 'all' === $scope ) {
+			$ids = self::query_ids( $filter, -1 );
+		}
+		if ( empty( $ids ) ) {
+			self::flash( __( 'Nothing to do: no matching items.', 'mediasmith' ), 'info' );
+			wp_safe_redirect( $back );
+			exit;
+		}
+
+		if ( 'selected' === $scope && count( $ids ) <= self::RUN_NOW_MAX ) {
+			$ok     = 0;
+			$errors = array();
+			foreach ( $ids as $id ) {
+				$err = MediaSmith_Queue::run_item(
+					array(
+						'id'        => $id,
+						'tasks'     => $tasks[ $action ],
+						'overwrite' => $overwrite,
+						'force'     => $force,
+					)
+				);
+				if ( $err ) {
+					$errors[] = '#' . $id . ' ' . implode( '; ', $err );
+				} else {
+					++$ok;
+				}
+			}
+			/* translators: %d: number of items. */
+			$msg = sprintf( _n( 'Done: %d item processed.', 'Done: %d items processed.', $ok, 'mediasmith' ), $ok );
+			if ( $errors ) {
+				$msg .= '<br>' . esc_html( implode( ' | ', array_slice( $errors, 0, 5 ) ) );
+			}
+			self::flash( $msg, $errors ? 'warning' : 'success' );
+		} else {
+			$count = MediaSmith_Queue::enqueue(
+				$ids,
+				$tasks[ $action ],
+				array(
+					'overwrite' => $overwrite,
+					'force'     => $force,
+				)
+			);
+			/* translators: %d: number of items. */
+			self::flash( sprintf( _n( 'Queued %d item for background processing.', 'Queued %d items for background processing.', $count, 'mediasmith' ), $count ) );
+		}
+		wp_safe_redirect( $back );
+		exit;
+	}
+
+	/**
+	 * Undo handler.
+	 */
+	public static function handle_undo() {
+		if ( ! MediaSmith_Plugin::current_user_can() ) {
+			wp_die( esc_html__( 'You do not have permission to do that.', 'mediasmith' ), 403 );
+		}
+		$log_id = isset( $_GET['log'] ) ? absint( $_GET['log'] ) : 0;
+		check_admin_referer( 'mediasmith_undo_' . $log_id );
+		$log = MediaSmith_DB::get_log( $log_id );
+		if ( ! $log ) {
+			$result = new WP_Error( 'missing', __( 'Undo entry not found.', 'mediasmith' ) );
+		} elseif ( 'rename' === $log->action ) {
+			$result = MediaSmith_Renamer::revert( $log_id );
+		} else {
+			$result = MediaSmith_Metadata::revert( $log_id );
+		}
+		if ( is_wp_error( $result ) ) {
+			self::flash( esc_html( $result->get_error_message() ), 'error' );
+		} else {
+			/* translators: %s: summary of the change. */
+			self::flash( sprintf( esc_html__( 'Undone: %s', 'mediasmith' ), esc_html( $log->summary ) ) );
+		}
+		$back = isset( $_GET['back'] ) ? sanitize_key( wp_unslash( $_GET['back'] ) ) : 'media';
+		wp_safe_redirect( self::url( array( 'tab' => 'log' === $back ? 'log' : 'media' ) ) );
+		exit;
+	}
+
+	/**
+	 * Run next batch now / clear queue.
+	 */
+	public static function handle_queue_control() {
+		if ( ! MediaSmith_Plugin::current_user_can() ) {
+			wp_die( esc_html__( 'You do not have permission to do that.', 'mediasmith' ), 403 );
+		}
+		check_admin_referer( 'mediasmith_queue' );
+		$do = isset( $_POST['do'] ) ? sanitize_key( wp_unslash( $_POST['do'] ) ) : '';
+		if ( 'clear' === $do ) {
+			MediaSmith_Queue::clear();
+			self::flash( __( 'Queue cleared.', 'mediasmith' ) );
+		} elseif ( 'run' === $do ) {
+			$n = MediaSmith_Queue::process();
+			/* translators: %d: number of items. */
+			self::flash( sprintf( __( 'Processed %d queued items.', 'mediasmith' ), $n ) );
+		}
+		wp_safe_redirect( self::url() );
+		exit;
+	}
+
+	/**
+	 * Image IDs for a filter.
+	 *
+	 * @param string $filter all|missing_alt|messy|excluded.
+	 * @param int    $limit  Limit (-1 for all).
+	 * @param int    $paged  Page.
+	 * @param int    $total  Total found (by reference).
+	 * @return int[]
+	 */
+	public static function query_ids( $filter, $limit = self::PER_PAGE, $paged = 1, &$total = 0 ) {
+		$args = array(
+			'post_type'      => 'attachment',
+			'post_status'    => 'inherit',
+			'post_mime_type' => 'image',
+			'fields'         => 'ids',
+			'orderby'        => 'ID',
+			'order'          => 'DESC',
+			'posts_per_page' => -1,
+		);
+		if ( 'missing_alt' === $filter ) {
+			$args['meta_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'relation' => 'OR',
+				array(
+					'key'     => '_wp_attachment_image_alt',
+					'compare' => 'NOT EXISTS',
+				),
+				array(
+					'key'   => '_wp_attachment_image_alt',
+					'value' => '',
+				),
+			);
+		} elseif ( 'excluded' === $filter ) {
+			$args['meta_key'] = '_mediasmith_exclude'; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+		}
+		$ids = array_map( 'intval', get_posts( $args ) );
+
+		if ( 'messy' === $filter ) {
+			$ids = array_values(
+				array_filter(
+					$ids,
+					static function ( $id ) {
+						$info = MediaSmith_Renamer::files( $id );
+						return MediaSmith_Filename::needs_rename( $info['original'] );
+					}
+				)
+			);
+		}
+		if ( in_array( $filter, array( 'missing_alt', 'messy' ), true ) ) {
+			$ids = array_values(
+				array_filter(
+					$ids,
+					static function ( $id ) {
+						return ! MediaSmith_Settings::is_excluded( $id );
+					}
+				)
+			);
+		}
+		$total = count( $ids );
+		if ( $limit > 0 ) {
+			$ids = array_slice( $ids, ( max( 1, $paged ) - 1 ) * $limit, $limit );
+		}
+		return $ids;
+	}
+
+	/**
+	 * Published posts and pages missing a meta description.
+	 *
+	 * @param bool $all Include those that already have one.
+	 * @return int[]
+	 */
+	public static function posts_missing_meta( $all = false ) {
+		$types = (array) apply_filters( 'mediasmith_meta_post_types', array( 'post', 'page' ) );
+		$args  = array(
+			'post_type'      => $types,
+			'post_status'    => 'publish',
+			'fields'         => 'ids',
+			'posts_per_page' => -1,
+		);
+		if ( ! $all ) {
+			$key                = MediaSmith_Metadata::meta_key();
+			$args['meta_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				'relation' => 'OR',
+				array(
+					'key'     => $key,
+					'compare' => 'NOT EXISTS',
+				),
+				array(
+					'key'   => $key,
+					'value' => '',
+				),
+			);
+		}
+		return array_map( 'intval', get_posts( $args ) );
+	}
+
+	/**
+	 * Page renderer.
+	 */
+	public static function render() {
+		if ( ! MediaSmith_Plugin::current_user_can() ) {
+			return;
+		}
+		$tab  = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'media'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$tabs = array(
+			'media'    => __( 'Media', 'mediasmith' ),
+			'log'      => __( 'Undo log', 'mediasmith' ),
+			'settings' => __( 'Settings', 'mediasmith' ),
+		);
+		if ( ! isset( $tabs[ $tab ] ) ) {
+			$tab = 'media';
+		}
+		echo '<div class="wrap mediasmith">';
+		echo '<h1>' . esc_html__( 'MediaSmith', 'mediasmith' ) . '</h1>';
+		echo '<nav class="nav-tab-wrapper">';
+		foreach ( $tabs as $slug => $label ) {
+			printf( '<a href="%1$s" class="nav-tab%2$s">%3$s</a>', esc_url( self::url( array( 'tab' => $slug ) ) ), $slug === $tab ? ' nav-tab-active' : '', esc_html( $label ) );
+		}
+		echo '</nav>';
+		call_user_func( array( __CLASS__, 'render_' . $tab ) );
+		echo '</div>';
+	}
+
+	/**
+	 * Status line about AI availability.
+	 */
+	private static function render_status() {
+		$items  = count( MediaSmith_Queue::items() );
+		$status = MediaSmith_Queue::status();
+		echo '<div class="mediasmith-status">';
+		if ( MediaSmith_Settings::privacy_mode() ) {
+			echo '<p><span class="mediasmith-badge mediasmith-badge-privacy">' . esc_html__( 'Privacy mode on', 'mediasmith' ) . '</span> ' . esc_html__( 'No images are sent to the AI. Renames and alt text use your templates.', 'mediasmith' ) . '</p>';
+		} elseif ( defined( 'MEDIASMITH_PROVIDER' ) && 'mock' === MEDIASMITH_PROVIDER ) {
+			echo '<p><span class="mediasmith-badge">' . esc_html__( 'Mock AI', 'mediasmith' ) . '</span> ' . esc_html__( 'Offline test provider is active; no API calls are made.', 'mediasmith' ) . '</p>';
+		} elseif ( '' === MediaSmith_Settings::api_key() ) {
+			echo '<p><span class="mediasmith-badge mediasmith-badge-warn">' . esc_html__( 'No API key', 'mediasmith' ) . '</span> <a href="' . esc_url( self::url( array( 'tab' => 'settings' ) ) ) . '">' . esc_html__( 'Add your xAI API key', 'mediasmith' ) . '</a></p>';
+		} else {
+			/* translators: %s: model name. */
+			echo '<p><span class="mediasmith-badge mediasmith-badge-ok">' . esc_html__( 'Powered by Grok', 'mediasmith' ) . '</span> ' . esc_html( sprintf( __( 'Model: %s', 'mediasmith' ), MediaSmith_Settings::get( 'model' ) ) ) . '</p>';
+		}
+		printf(
+			'<p>%s</p>',
+			esc_html(
+				sprintf(
+					/* translators: 1: queued items, 2: runner name, 3: done count, 4: failed count. */
+					__( 'Queue: %1$d waiting (%2$s). Processed: %3$d, failed: %4$d.', 'mediasmith' ),
+					$items,
+					MediaSmith_Queue::runner(),
+					$status['done'],
+					$status['failed']
+				)
+			)
+		);
+		if ( '' !== $status['last_error'] ) {
+			/* translators: %s: error message. */
+			echo '<p class="description">' . esc_html( sprintf( __( 'Last error: %s', 'mediasmith' ), $status['last_error'] ) ) . '</p>';
+		}
+		if ( $items ) {
+			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="mediasmith-inline">';
+			wp_nonce_field( 'mediasmith_queue' );
+			echo '<input type="hidden" name="action" value="mediasmith_queue" />';
+			echo '<button class="button" name="do" value="run">' . esc_html__( 'Run next batch now', 'mediasmith' ) . '</button> ';
+			echo '<button class="button" name="do" value="clear">' . esc_html__( 'Clear queue', 'mediasmith' ) . '</button>';
+			echo '</form>';
+		}
+		echo '</div>';
+	}
+
+	/**
+	 * Media tab.
+	 */
+	private static function render_media() {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+		$filter = isset( $_GET['filter'] ) ? sanitize_key( wp_unslash( $_GET['filter'] ) ) : 'all';
+		$paged  = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
+		// phpcs:enable
+		$filters = array(
+			'all'         => __( 'All images', 'mediasmith' ),
+			'missing_alt' => __( 'Missing alt text', 'mediasmith' ),
+			'messy'       => __( 'Messy filenames', 'mediasmith' ),
+			'excluded'    => __( 'Excluded', 'mediasmith' ),
+		);
+		if ( ! isset( $filters[ $filter ] ) ) {
+			$filter = 'all';
+		}
+
+		self::render_status();
+
+		echo '<ul class="subsubsub">';
+		$links = array();
+		foreach ( $filters as $slug => $label ) {
+			$total = 0;
+			self::query_ids( $slug, 1, 1, $total );
+			$links[] = sprintf( '<li><a href="%1$s"%2$s>%3$s <span class="count">(%4$d)</span></a>', esc_url( self::url( array( 'filter' => $slug ) ) ), $slug === $filter ? ' class="current" aria-current="page"' : '', esc_html( $label ), (int) $total );
+		}
+		echo implode( ' | </li>', $links ) . '</li>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		echo '</ul><div class="clear"></div>';
+
+		$total = 0;
+		$ids   = self::query_ids( $filter, self::PER_PAGE, $paged, $total );
+
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( 'mediasmith_bulk' );
+		echo '<input type="hidden" name="action" value="mediasmith_bulk" />';
+		echo '<input type="hidden" name="filter" value="' . esc_attr( $filter ) . '" />';
+
+		echo '<div class="tablenav top"><div class="alignleft actions">';
+		echo '<label class="screen-reader-text" for="ms_action">' . esc_html__( 'Action', 'mediasmith' ) . '</label>';
+		echo '<select name="ms_action" id="ms_action">';
+		echo '<option value="">' . esc_html__( 'Choose an action', 'mediasmith' ) . '</option>';
+		echo '<option value="preview">' . esc_html__( 'Preview new names and alt text (dry run)', 'mediasmith' ) . '</option>';
+		echo '<option value="alt">' . esc_html__( 'Generate alt text', 'mediasmith' ) . '</option>';
+		echo '<option value="rename">' . esc_html__( 'SEO rename', 'mediasmith' ) . '</option>';
+		echo '<option value="alt_rename">' . esc_html__( 'Rename and alt text', 'mediasmith' ) . '</option>';
+		echo '<option value="meta">' . esc_html__( 'Meta descriptions for posts and pages', 'mediasmith' ) . '</option>';
+		echo '</select> ';
+		echo '<select name="scope"><option value="selected">' . esc_html__( 'Selected rows', 'mediasmith' ) . '</option><option value="all">' . esc_html__( 'Everything in this filter (background)', 'mediasmith' ) . '</option></select> ';
+		echo '<label><input type="checkbox" name="overwrite" value="1" /> ' . esc_html__( 'Overwrite existing values', 'mediasmith' ) . '</label> ';
+		echo '<label><input type="checkbox" name="force" value="1" /> ' . esc_html__( 'Rename even tidy names', 'mediasmith' ) . '</label> ';
+		submit_button( __( 'Apply', 'mediasmith' ), 'primary', 'submit', false );
+		echo '</div></div>';
+
+		echo '<table class="wp-list-table widefat fixed striped mediasmith-table"><thead><tr>';
+		echo '<td class="manage-column column-cb check-column"><input type="checkbox" aria-label="' . esc_attr__( 'Select all', 'mediasmith' ) . '" /></td>';
+		echo '<th class="column-thumb">' . esc_html__( 'Image', 'mediasmith' ) . '</th>';
+		echo '<th>' . esc_html__( 'Current file', 'mediasmith' ) . '</th>';
+		echo '<th>' . esc_html__( 'Proposed file (dry run)', 'mediasmith' ) . '</th>';
+		echo '<th>' . esc_html__( 'Alt text', 'mediasmith' ) . '</th>';
+		echo '<th class="column-actions">' . esc_html__( 'Undo', 'mediasmith' ) . '</th>';
+		echo '</tr></thead><tbody>';
+
+		if ( empty( $ids ) ) {
+			echo '<tr><td colspan="6">' . esc_html__( 'No images match this filter.', 'mediasmith' ) . '</td></tr>';
+		}
+		foreach ( $ids as $id ) {
+			self::render_row( $id );
+		}
+		echo '</tbody></table>';
+
+		$pages = (int) ceil( $total / self::PER_PAGE );
+		if ( $pages > 1 ) {
+			echo '<div class="tablenav bottom"><div class="tablenav-pages">';
+			echo wp_kses_post(
+				paginate_links(
+					array(
+						'base'    => add_query_arg( 'paged', '%#%', self::url( array( 'filter' => $filter ) ) ),
+						'format'  => '',
+						'current' => $paged,
+						'total'   => $pages,
+					)
+				)
+			);
+			echo '</div></div>';
+		}
+		echo '</form>';
+		/* translators: %d: maximum number of rows processed immediately. */
+		echo '<p class="description">' . esc_html( sprintf( __( 'Up to %d selected rows run right away; larger jobs go to the background queue in small, spaced-out batches.', 'mediasmith' ), self::RUN_NOW_MAX ) ) . '</p>';
+	}
+
+	/**
+	 * One table row.
+	 *
+	 * @param int $id Attachment.
+	 */
+	private static function render_row( $id ) {
+		$info     = MediaSmith_Renamer::files( $id );
+		$problems = MediaSmith_Filename::problems( $info['original'] );
+		$alt      = (string) get_post_meta( $id, '_wp_attachment_image_alt', true );
+		$sugg     = get_post_meta( $id, '_mediasmith_suggestion', true );
+		$excluded = MediaSmith_Settings::is_excluded( $id );
+		$error    = (string) get_post_meta( $id, '_mediasmith_last_error', true );
+
+		$proposed = '';
+		if ( $excluded ) {
+			$proposed = '<em>' . esc_html__( 'Excluded', 'mediasmith' ) . '</em>';
+		} elseif ( ! MediaSmith_Filename::needs_rename( $info['original'] ) ) {
+			$proposed = '<span class="mediasmith-muted">' . esc_html__( 'Looks good', 'mediasmith' ) . '</span>';
+		} elseif ( MediaSmith_Settings::privacy_mode() || ( is_array( $sugg ) && isset( $sugg['file'] ) && $sugg['file'] === $info['main'] ) ) {
+			$plan     = MediaSmith_Renamer::plan( $id );
+			$proposed = is_wp_error( $plan ) ? esc_html( $plan->get_error_message() ) : '<code>' . esc_html( $plan['new_name'] ) . '</code>';
+		} else {
+			$proposed = '<span class="mediasmith-muted">' . esc_html__( 'Run a preview', 'mediasmith' ) . '</span>';
+		}
+
+		$alt_cell = '' !== $alt ? esc_html( $alt ) : '<span class="mediasmith-missing">' . esc_html__( 'Missing', 'mediasmith' ) . '</span>';
+		if ( '' === $alt && is_array( $sugg ) && ! empty( $sugg['alt'] ) && ! MediaSmith_Settings::privacy_mode() ) {
+			$alt_cell .= '<br><span class="mediasmith-muted">' . esc_html__( 'Suggested:', 'mediasmith' ) . ' ' . esc_html( $sugg['alt'] ) . '</span>';
+		}
+		if ( '' !== $error ) {
+			$alt_cell .= '<br><span class="mediasmith-error">' . esc_html( $error ) . '</span>';
+		}
+
+		$undo   = '';
+		$log_id = MediaSmith_DB::latest_log_id( $id, 'rename' );
+		if ( $log_id ) {
+			$undo = '<a class="button button-small" href="' . esc_url(
+				wp_nonce_url(
+					add_query_arg(
+						array(
+							'action' => 'mediasmith_undo',
+							'log'    => $log_id,
+						),
+						admin_url( 'admin-post.php' )
+					),
+					'mediasmith_undo_' . $log_id
+				)
+			) . '">' . esc_html__( 'Undo rename', 'mediasmith' ) . '</a>';
+		}
+
+		echo '<tr>';
+		echo '<th scope="row" class="check-column"><input type="checkbox" name="ids[]" value="' . (int) $id . '"' . disabled( $excluded, true, false ) . ' /></th>';
+		echo '<td class="column-thumb">' . wp_get_attachment_image( $id, array( 60, 60 ) ) . '</td>';
+		echo '<td><a href="' . esc_url( get_edit_post_link( $id ) ) . '"><code>' . esc_html( $info['original'] ) . '</code></a>';
+		if ( $problems ) {
+			echo '<br>';
+			foreach ( $problems as $p ) {
+				echo '<span class="mediasmith-tag">' . esc_html( self::problem_label( $p ) ) . '</span> ';
+			}
+		}
+		echo '</td>';
+		echo '<td>' . wp_kses_post( $proposed ) . '</td>';
+		echo '<td>' . wp_kses_post( $alt_cell ) . '</td>';
+		echo '<td class="column-actions">' . wp_kses_post( $undo ) . '</td>';
+		echo '</tr>';
+	}
+
+	/**
+	 * Label for a filename problem code.
+	 *
+	 * @param string $code Code.
+	 * @return string
+	 */
+	private static function problem_label( $code ) {
+		$labels = array(
+			'spaces'      => __( 'spaces', 'mediasmith' ),
+			'uppercase'   => __( 'uppercase', 'mediasmith' ),
+			'camera'      => __( 'camera name', 'mediasmith' ),
+			'uuid'        => __( 'random ID', 'mediasmith' ),
+			'copy'        => __( 'copy', 'mediasmith' ),
+			'digits'      => __( 'mostly numbers', 'mediasmith' ),
+			'underscores' => __( 'underscores', 'mediasmith' ),
+		);
+		return isset( $labels[ $code ] ) ? $labels[ $code ] : $code;
+	}
+
+	/**
+	 * Undo log tab.
+	 */
+	private static function render_log() {
+		$logs = MediaSmith_DB::recent_logs( 100 );
+		echo '<p>' . esc_html__( 'Every change MediaSmith makes is recorded here and can be undone with one click. Undo renames newest first.', 'mediasmith' ) . '</p>';
+		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
+		echo '<th class="column-date">' . esc_html__( 'When (UTC)', 'mediasmith' ) . '</th><th class="column-type">' . esc_html__( 'Type', 'mediasmith' ) . '</th><th>' . esc_html__( 'Change', 'mediasmith' ) . '</th><th class="column-actions">' . esc_html__( 'Undo', 'mediasmith' ) . '</th>';
+		echo '</tr></thead><tbody>';
+		if ( empty( $logs ) ) {
+			echo '<tr><td colspan="4">' . esc_html__( 'No changes yet.', 'mediasmith' ) . '</td></tr>';
+		}
+		foreach ( $logs as $log ) {
+			echo '<tr>';
+			echo '<td>' . esc_html( $log->created ) . '</td>';
+			echo '<td>' . esc_html( $log->action ) . '</td>';
+			echo '<td>' . esc_html( $log->summary ) . ' <span class="mediasmith-muted">#' . (int) $log->object_id . '</span></td>';
+			echo '<td>';
+			if ( (int) $log->reverted ) {
+				echo '<span class="mediasmith-muted">' . esc_html__( 'Undone', 'mediasmith' ) . '</span>';
+			} else {
+				$url = wp_nonce_url(
+					add_query_arg(
+						array(
+							'action' => 'mediasmith_undo',
+							'log'    => (int) $log->id,
+							'back'   => 'log',
+						),
+						admin_url( 'admin-post.php' )
+					),
+					'mediasmith_undo_' . (int) $log->id
+				);
+				echo '<a class="button button-small" href="' . esc_url( $url ) . '">' . esc_html__( 'Undo', 'mediasmith' ) . '</a>';
+			}
+			echo '</td></tr>';
+		}
+		echo '</tbody></table>';
+		/* translators: %d: number of redirects. */
+		echo '<p class="description">' . esc_html( sprintf( __( 'Active redirects from old file URLs: %d', 'mediasmith' ), MediaSmith_Redirects::count() ) ) . '</p>';
+	}
+
+	/**
+	 * Settings tab.
+	 */
+	private static function render_settings() {
+		$s          = MediaSmith_Settings::all();
+		$opt        = MediaSmith_Settings::OPTION;
+		$key_locked = '' !== MediaSmith_Settings::key_from_constant();
+		$has_key    = '' !== MediaSmith_Settings::api_key();
+
+		echo '<form method="post" action="options.php">';
+		settings_fields( 'mediasmith' );
+		echo '<h2>' . esc_html__( 'AI (powered by Grok)', 'mediasmith' ) . '</h2><table class="form-table" role="presentation">';
+
+		echo '<tr><th scope="row"><label for="ms-key">' . esc_html__( 'xAI API key', 'mediasmith' ) . '</label></th><td>';
+		if ( $key_locked ) {
+			echo '<p>' . esc_html__( 'Set by the MEDIASMITH_XAI_KEY constant or environment variable.', 'mediasmith' ) . '</p>';
+		} else {
+			echo '<input type="password" id="ms-key" class="regular-text" autocomplete="off" name="' . esc_attr( $opt ) . '[api_key]" value="" placeholder="' . esc_attr( $has_key ? __( 'Saved. Leave blank to keep it.', 'mediasmith' ) : 'xai-...' ) . '" />';
+			if ( $has_key ) {
+				echo ' <label><input type="checkbox" name="' . esc_attr( $opt ) . '[clear_api_key]" value="1" /> ' . esc_html__( 'Remove saved key', 'mediasmith' ) . '</label>';
+			}
+			echo '<p class="description">' . esc_html__( 'Stored privately and never shown again or logged. You can also define MEDIASMITH_XAI_KEY in wp-config.php.', 'mediasmith' ) . '</p>';
+		}
+		echo '</td></tr>';
+
+		self::text_row( __( 'Model', 'mediasmith' ), 'model', $s['model'], __( 'A vision-capable Grok model.', 'mediasmith' ) );
+		echo '<tr><th scope="row"><label for="ms-site_context">' . esc_html__( 'About this site', 'mediasmith' ) . '</label></th><td><textarea id="ms-site_context" class="large-text" rows="2" name="' . esc_attr( $opt ) . '[site_context]">' . esc_textarea( $s['site_context'] ) . '</textarea><p class="description">' . esc_html__( 'Optional one-line description of the business, so names and alt text use the right words.', 'mediasmith' ) . '</p></td></tr>';
+		echo '<tr><th scope="row">' . esc_html__( 'Fields to fill', 'mediasmith' ) . '</th><td><fieldset>';
+		echo '<label><input type="checkbox" checked disabled /> ' . esc_html__( 'Alt text', 'mediasmith' ) . '</label><br>';
+		self::checkbox( 'generate_title', $s['generate_title'], __( 'Title (only replaces camera-style titles unless overwriting)', 'mediasmith' ) );
+		self::checkbox( 'generate_caption', $s['generate_caption'], __( 'Caption', 'mediasmith' ) );
+		self::checkbox( 'generate_desc', $s['generate_desc'], __( 'Description', 'mediasmith' ) );
+		echo '</fieldset></td></tr>';
+		echo '<tr><th scope="row">' . esc_html__( 'Existing values', 'mediasmith' ) . '</th><td>';
+		self::checkbox( 'overwrite', $s['overwrite'], __( 'Overwrite existing alt text and meta descriptions (off: only fill empty ones)', 'mediasmith' ) );
+		echo '</td></tr></table>';
+
+		echo '<h2>' . esc_html__( 'Uploads', 'mediasmith' ) . '</h2><table class="form-table" role="presentation"><tr><th scope="row">' . esc_html__( 'On upload', 'mediasmith' ) . '</th><td><fieldset>';
+		self::checkbox( 'auto_alt_on_upload', $s['auto_alt_on_upload'], __( 'Generate alt text for new uploads', 'mediasmith' ) );
+		self::checkbox( 'rename_on_upload', $s['rename_on_upload'], __( 'Rename messy filenames on upload', 'mediasmith' ) );
+		echo '</fieldset></td></tr></table>';
+
+		echo '<h2>' . esc_html__( 'Privacy mode', 'mediasmith' ) . '</h2><table class="form-table" role="presentation"><tr><th scope="row">' . esc_html__( 'Privacy mode', 'mediasmith' ) . '</th><td>';
+		if ( MediaSmith_Settings::privacy_locked() ) {
+			echo '<p><strong>' . esc_html( MediaSmith_Settings::privacy_mode() ? __( 'On', 'mediasmith' ) : __( 'Off', 'mediasmith' ) ) . '</strong> ' . esc_html__( '(set by the MEDIASMITH_PRIVACY constant)', 'mediasmith' ) . '</p>';
+		} else {
+			self::checkbox( 'privacy_mode', $s['privacy_mode'], __( 'Never send images or page content to the AI. Use the templates below instead.', 'mediasmith' ) );
+		}
+		echo '<p class="description">' . esc_html__( 'Use this on medical, legal or any site where photos may show patients or clients. You can also exclude single images from the media edit screen.', 'mediasmith' ) . '</p></td></tr>';
+		self::text_row( __( 'File name pattern', 'mediasmith' ), 'privacy_name', $s['privacy_name'], __( 'Tokens: {site}, {parent} (slug of the attached page), {n} (view number), {id}.', 'mediasmith' ) );
+		self::text_row( __( 'Alt text template', 'mediasmith' ), 'privacy_alt', $s['privacy_alt'], __( 'Token: {n}. Never include names.', 'mediasmith' ) );
+		echo '</table>';
+
+		echo '<h2>' . esc_html__( 'Background processing', 'mediasmith' ) . '</h2><table class="form-table" role="presentation">';
+		self::text_row( __( 'Batch size', 'mediasmith' ), 'batch_size', $s['batch_size'], __( 'Images per batch (1 to 25). Keep it small on shared hosting.', 'mediasmith' ), 'number' );
+		self::text_row( __( 'Delay between batches (seconds)', 'mediasmith' ), 'batch_delay', $s['batch_delay'], __( '10 to 3600. Default 60 is gentle on shared servers.', 'mediasmith' ), 'number' );
+		self::text_row( __( 'Max file name length', 'mediasmith' ), 'max_slug_length', $s['max_slug_length'], '', 'number' );
+		echo '</table>';
+
+		submit_button();
+		echo '</form>';
+	}
+
+	/**
+	 * Text input row.
+	 *
+	 * @param string $label Label.
+	 * @param string $key   Key.
+	 * @param mixed  $value Value.
+	 * @param string $help  Help.
+	 * @param string $type  Input type.
+	 */
+	private static function text_row( $label, $key, $value, $help = '', $type = 'text' ) {
+		$id = 'ms-' . $key;
+		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label></th><td>';
+		echo '<input type="' . esc_attr( $type ) . '" id="' . esc_attr( $id ) . '" class="' . ( 'number' === $type ? 'small-text' : 'regular-text' ) . '" name="' . esc_attr( MediaSmith_Settings::OPTION . '[' . $key . ']' ) . '" value="' . esc_attr( $value ) . '" />';
+		if ( $help ) {
+			echo '<p class="description">' . esc_html( $help ) . '</p>';
+		}
+		echo '</td></tr>';
+	}
+
+	/**
+	 * Checkbox.
+	 *
+	 * @param string $key     Key.
+	 * @param mixed  $checked Checked.
+	 * @param string $label   Label.
+	 */
+	private static function checkbox( $key, $checked, $label ) {
+		echo '<label><input type="checkbox" name="' . esc_attr( MediaSmith_Settings::OPTION . '[' . $key . ']' ) . '" value="1"' . checked( (bool) $checked, true, false ) . ' /> ' . esc_html( $label ) . '</label><br>';
+	}
+}

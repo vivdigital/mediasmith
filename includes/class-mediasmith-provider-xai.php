@@ -1,0 +1,229 @@
+<?php
+/**
+ * Grok provider for the xAI API (OpenAI-compatible chat completions).
+ *
+ * @package MediaSmith
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Grok vision provider.
+ */
+class MediaSmith_Provider_XAI implements MediaSmith_Provider {
+
+	const ENDPOINT = 'https://api.x.ai/v1/chat/completions';
+
+	/**
+	 * API key.
+	 *
+	 * @var string
+	 */
+	private $key;
+
+	/**
+	 * Model name.
+	 *
+	 * @var string
+	 */
+	private $model;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param string $key   API key.
+	 * @param string $model Model.
+	 */
+	public function __construct( $key, $model ) {
+		$this->key   = (string) $key;
+		$this->model = (string) $model;
+	}
+
+	/**
+	 * Shared system prompt. People are never identified.
+	 *
+	 * @return string
+	 */
+	public static function system_prompt() {
+		return 'You write accessible, SEO-friendly image metadata for a business website. '
+			. 'Describe only visible objects, products, places, materials, colors and scenes. '
+			. 'Never identify, name or guess the identity of any person, and never mention names, ages, ethnicity, health conditions or other personal details. '
+			. 'If people appear, refer to them generically (for example "a person", "a team", "a customer"). '
+			. 'Never start alt text with "image of", "picture of" or "photo of". '
+			. 'Do not invent brand names, locations or text you cannot read in the image.';
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @param string $file    File path.
+	 * @param array  $context Context.
+	 */
+	public function describe_image( $file, array $context ) {
+		$type = wp_check_filetype( $file );
+		$mime = isset( $type['type'] ) ? $type['type'] : '';
+		if ( ! in_array( $mime, array( 'image/jpeg', 'image/png', 'image/webp' ), true ) ) {
+			return new WP_Error( 'mediasmith_unsupported', __( 'Only JPEG, PNG and WebP images can be described.', 'mediasmith' ) );
+		}
+		if ( ! is_readable( $file ) || filesize( $file ) > 20 * MB_IN_BYTES ) {
+			return new WP_Error( 'mediasmith_unreadable', __( 'Image file is missing or too large.', 'mediasmith' ) );
+		}
+		$data = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( false === $data ) {
+			return new WP_Error( 'mediasmith_unreadable', __( 'Image file could not be read.', 'mediasmith' ) );
+		}
+
+		$prompt  = "Return only a JSON object with these keys:\n"
+			. "alt: alt text under 125 characters, specific and concise.\n"
+			. "title: a short human title, 3 to 8 words.\n"
+			. "caption: one short sentence.\n"
+			. "description: one or two sentences.\n"
+			. "filename: 3 to 7 lowercase words joined by hyphens describing the image for an SEO filename, no extension, no people's names.\n";
+		$prompt .= $this->context_lines( $context );
+
+		$body = array(
+			'model'       => $this->model,
+			'temperature' => 0.2,
+			'messages'    => array(
+				array(
+					'role'    => 'system',
+					'content' => self::system_prompt(),
+				),
+				array(
+					'role'    => 'user',
+					'content' => array(
+						array(
+							'type'      => 'image_url',
+							'image_url' => array(
+								'url'    => 'data:' . $mime . ';base64,' . base64_encode( $data ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+								'detail' => 'low',
+							),
+						),
+						array(
+							'type' => 'text',
+							'text' => $prompt,
+						),
+					),
+				),
+			),
+		);
+
+		$text = $this->request( $body );
+		if ( is_wp_error( $text ) ) {
+			return $text;
+		}
+		$json = self::extract_json( $text );
+		if ( ! is_array( $json ) ) {
+			return new WP_Error( 'mediasmith_bad_response', __( 'The AI response could not be parsed.', 'mediasmith' ) );
+		}
+		return $json;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @param string $title   Title.
+	 * @param string $text    Text.
+	 * @param array  $context Context.
+	 */
+	public function meta_description( $title, $text, array $context ) {
+		$prompt = "Write one meta description for this web page, 150 to 160 characters, plain text, no quotes, no emojis, no people's names. Return only the description.\n"
+			. $this->context_lines( $context )
+			. 'Page title: ' . $title . "\n"
+			. "Page content:\n" . $text;
+
+		$body = array(
+			'model'       => $this->model,
+			'temperature' => 0.3,
+			'messages'    => array(
+				array(
+					'role'    => 'system',
+					'content' => 'You write concise, accurate meta descriptions for business websites. Never include personal names or private details.',
+				),
+				array(
+					'role'    => 'user',
+					'content' => $prompt,
+				),
+			),
+		);
+		return $this->request( $body );
+	}
+
+	/**
+	 * Context lines for prompts.
+	 *
+	 * @param array $context Context.
+	 * @return string
+	 */
+	private function context_lines( array $context ) {
+		$lines = '';
+		if ( ! empty( $context['site_name'] ) ) {
+			$lines .= 'Website: ' . $context['site_name'] . "\n";
+		}
+		if ( ! empty( $context['site_context'] ) ) {
+			$lines .= 'About the business: ' . $context['site_context'] . "\n";
+		}
+		if ( ! empty( $context['parent_title'] ) ) {
+			$lines .= 'Used on the page: ' . $context['parent_title'] . "\n";
+		}
+		return $lines;
+	}
+
+	/**
+	 * POST to the API. Errors never include the key or request headers.
+	 *
+	 * @param array $body Request body.
+	 * @return string|WP_Error Assistant message text.
+	 */
+	private function request( array $body ) {
+		if ( '' === $this->key ) {
+			return new WP_Error( 'mediasmith_no_key', __( 'No xAI API key is configured.', 'mediasmith' ) );
+		}
+		$response = wp_remote_post(
+			self::ENDPOINT,
+			array(
+				'timeout' => 60,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $this->key,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $body ),
+			)
+		);
+		if ( is_wp_error( $response ) ) {
+			return new WP_Error( 'mediasmith_http', $response->get_error_message() );
+		}
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( 200 !== $code ) {
+			$msg = isset( $data['error']['message'] ) ? $data['error']['message'] : ( isset( $data['error'] ) && is_string( $data['error'] ) ? $data['error'] : '' );
+			/* translators: 1: HTTP status code, 2: error message from the API. */
+			return new WP_Error( 'mediasmith_api', sprintf( __( 'xAI API error %1$d: %2$s', 'mediasmith' ), $code, wp_strip_all_tags( (string) $msg ) ) );
+		}
+		if ( empty( $data['choices'][0]['message']['content'] ) ) {
+			return new WP_Error( 'mediasmith_bad_response', __( 'The AI returned an empty response.', 'mediasmith' ) );
+		}
+		$content = $data['choices'][0]['message']['content'];
+		if ( is_array( $content ) ) {
+			$content = implode( ' ', wp_list_pluck( $content, 'text' ) );
+		}
+		return trim( (string) $content );
+	}
+
+	/**
+	 * Pull the first JSON object out of a model reply.
+	 *
+	 * @param string $text Reply text.
+	 * @return array|null
+	 */
+	public static function extract_json( $text ) {
+		$text  = preg_replace( '/^```(?:json)?|```$/m', '', (string) $text );
+		$start = strpos( $text, '{' );
+		$end   = strrpos( $text, '}' );
+		if ( false === $start || false === $end || $end <= $start ) {
+			return null;
+		}
+		$json = json_decode( substr( $text, $start, $end - $start + 1 ), true );
+		return is_array( $json ) ? $json : null;
+	}
+}
