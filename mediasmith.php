@@ -3,7 +3,7 @@
  * Plugin Name:       MediaSmith
  * Plugin URI:        https://github.com/vivdigital/mediasmith
  * Description:       AI alt text, captions and meta descriptions, plus safe SEO renaming of messy media filenames with redirects and undo. Powered by Grok.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            VIV Digital
@@ -18,7 +18,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'MEDIASMITH_VERSION', '0.1.0' );
+define( 'MEDIASMITH_VERSION', '0.1.1' );
 define( 'MEDIASMITH_FILE', __FILE__ );
 define( 'MEDIASMITH_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MEDIASMITH_URL', plugin_dir_url( __FILE__ ) );

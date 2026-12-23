@@ -27,6 +27,7 @@ class MediaSmith_Settings {
 			'privacy_mode'        => 0,
 			'privacy_name'        => '{site}-{parent}-view-{n}',
 			'privacy_alt'         => 'Patient result, view {n}',
+			'privacy_no_redirects' => 0,
 			'auto_alt_on_upload'  => 0,
 			'rename_on_upload'    => 0,
 			'generate_title'      => 1,
@@ -91,7 +92,7 @@ class MediaSmith_Settings {
 		$input = is_array( $input ) ? $input : array();
 		$out   = self::defaults();
 
-		foreach ( array( 'privacy_mode', 'auto_alt_on_upload', 'rename_on_upload', 'generate_title', 'generate_caption', 'generate_desc', 'overwrite', 'delete_on_uninstall' ) as $flag ) {
+		foreach ( array( 'privacy_mode', 'privacy_no_redirects', 'auto_alt_on_upload', 'rename_on_upload', 'generate_title', 'generate_caption', 'generate_desc', 'overwrite', 'delete_on_uninstall' ) as $flag ) {
 			$out[ $flag ] = empty( $input[ $flag ] ) ? 0 : 1;
 		}
 

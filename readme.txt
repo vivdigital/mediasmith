@@ -4,7 +4,7 @@ Tags: alt text, image seo, rename media, accessibility, meta description
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -110,6 +110,12 @@ By default the redirects and undo log are kept, so old URLs keep redirecting if 
 11. Usage and cost per image.
 
 == Changelog ==
+
+= 0.1.1 =
+* Safety fixes: a rename can never overwrite an existing file (it refuses when every candidate name is taken), renames/undo/recovery run under a per-image lock, and undo refuses to clobber later hand edits.
+* Attachment slug and GUID follow a filename-derived rename, so an old or sensitive name does not linger in the attachment page URL. Privacy mode can skip redirects from old URLs, and its log entries no longer record the old name.
+* Queue hardening: items are claimed instead of removed before processing, so a crash or a concurrent enqueue cannot lose work; identical items are not queued twice; failed items are kept and can be retried from the Queue tab or `wp mediasmith queue retry-failed`; a rate-limit pause is honoured by cron.
+* Editors can no longer run a queue batch containing renames or meta descriptions, and bulk actions check edit rights per image.
 
 = 0.1.0 =
 * First release. Default model is grok-4.3 (about $0.0009 per image); grok-4.7 remains available. Cache purge covers the common cache plugins.

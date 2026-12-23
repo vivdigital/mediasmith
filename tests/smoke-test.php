@@ -669,6 +669,8 @@ class MediaSmith_Smoke_Spy_Provider extends MediaSmith_Provider_Mock {
 add_filter( 'mediasmith_locale', function () { return 'de_DE'; } );
 update_post_meta( $parent, 'rank_math_focus_keyword', 'kuechenrenovierung,kueche' );
 MediaSmith_AI::set_provider( new MediaSmith_Smoke_Spy_Provider() );
+MediaSmith_Settings::set( 'model', 'grok-4.7' );
+MediaSmith_Settings::set( 'analysis_max', 768 );
 delete_post_meta( $eid2, '_mediasmith_suggestion' );
 MediaSmith_Provider_Mock::$calls = 0;
 MediaSmith_AI::describe_attachment( $eid2 );
@@ -724,6 +726,124 @@ foreach ( $lt as $t ) {
 $check( ! is_wp_error( $lr ) && ! $touched_other && false !== strpos( get_post_field( 'post_content', $other ), '1999/01/' . $lname ), 'same basename in another folder untouched' );
 MediaSmith_Renamer::revert( $lr['log_id'] );
 wp_delete_post( $other, true );
+
+
+// ---- Group D: P0 safety fixes --------------------------------------------
+
+// A rename never overwrites: when every candidate name is taken it refuses.
+$ctmp = wp_tempnam( 'c.jpg' );
+$img( $ctmp, array( 10, 120, 200 ) );
+$cid2  = media_handle_sideload( array( 'name' => 'IMG_4242.jpg', 'tmp_name' => $ctmp ), $parent );
+$cplan = MediaSmith_Renamer::plan( $cid2, true );
+$cdir  = dirname( get_attached_file( $cid2 ) );
+$cstem = pathinfo( $cplan['new_name'], PATHINFO_FILENAME );
+file_put_contents( $cdir . '/' . $cstem . '.jpg', 'victim' );
+for ( $i = 2; $i <= 200; $i++ ) {
+	file_put_contents( $cdir . '/' . $cstem . '-' . $i . '.jpg', 'x' );
+}
+$cr = MediaSmith_Renamer::rename( $cid2, true );
+$check( is_wp_error( $cr ) && 'mediasmith_no_free_name' === $cr->get_error_code(), 'all names taken: rename refuses instead of overwriting' );
+$check( 'victim' === file_get_contents( $cdir . '/' . $cstem . '.jpg' ) && file_exists( get_attached_file( $cid2 ) ), 'existing file untouched after refused rename' );
+for ( $i = 1; $i <= 200; $i++ ) {
+	wp_delete_file( $cdir . '/' . $cstem . ( $i > 1 ? '-' . $i : '' ) . '.jpg' );
+}
+
+// Slug and GUID follow a filename-derived rename, and undo restores them.
+$stmp = wp_tempnam( 's.jpg' );
+$img( $stmp, array( 200, 120, 10 ) );
+$sid2 = media_handle_sideload( array( 'name' => 'Jane Doe Patient.jpg', 'tmp_name' => $stmp ), $parent );
+$old_slug = get_post_field( 'post_name', $sid2 );
+$sr = MediaSmith_Renamer::rename( $sid2 );
+$new_slug = get_post_field( 'post_name', $sid2 );
+$check( ! is_wp_error( $sr ) && 'jane-doe-patient' === $old_slug && $new_slug !== $old_slug && false === strpos( $new_slug, 'jane' ), 'attachment slug follows rename (' . $old_slug . ' -> ' . $new_slug . ')' );
+$check( false === strpos( get_post_field( 'guid', $sid2 ), 'Jane' ), 'GUID no longer holds the old name' );
+MediaSmith_Renamer::revert( $sr['log_id'] );
+$check( get_post_field( 'post_name', $sid2 ) === $old_slug, 'undo restores the slug' );
+
+// Alt/meta undo refuses to clobber a later hand edit.
+delete_post_meta( $sid2, '_wp_attachment_image_alt' );
+MediaSmith_Metadata::apply_alt( $sid2, true );
+$alt_log = MediaSmith_DB::latest_log_id( $sid2, 'alt' );
+$written = get_post_meta( $sid2, '_wp_attachment_image_alt', true );
+update_post_meta( $sid2, '_wp_attachment_image_alt', 'Hand edited later' );
+$ur = MediaSmith_Metadata::revert( $alt_log );
+$check( is_wp_error( $ur ) && 'mediasmith_changed' === $ur->get_error_code() && 'Hand edited later' === get_post_meta( $sid2, '_wp_attachment_image_alt', true ), 'alt undo stops instead of clobbering a hand edit' );
+update_post_meta( $sid2, '_wp_attachment_image_alt', $written );
+$check( true === MediaSmith_Metadata::revert( $alt_log ), 'alt undo works when nothing changed since' );
+
+// Privacy mode: no redirect and no old name in the log summary, when asked.
+MediaSmith_Settings::set( 'privacy_mode', 1 );
+MediaSmith_Settings::set( 'privacy_no_redirects', 1 );
+$ptmp = wp_tempnam( 'p.jpg' );
+$img( $ptmp, array( 90, 90, 160 ) );
+$pid2 = media_handle_sideload( array( 'name' => 'Secret Patient Name.jpg', 'tmp_name' => $ptmp ), $parent );
+$p_old_path = wp_parse_url( wp_get_attachment_url( $pid2 ), PHP_URL_PATH );
+$pr = MediaSmith_Renamer::rename( $pid2 );
+$plog = MediaSmith_DB::get_log( $pr['log_id'] );
+$check( ! is_wp_error( $pr ) && null === MediaSmith_Redirects::lookup( $p_old_path ), 'privacy no-redirects: old URL does not redirect' );
+$check( false === strpos( $plog->summary, 'Secret' ), 'privacy log summary hides the old name' );
+MediaSmith_Renamer::revert( $pr['log_id'] );
+MediaSmith_Settings::set( 'privacy_mode', 0 );
+MediaSmith_Settings::set( 'privacy_no_redirects', 0 );
+
+// Queue: de-duplication, stale-claim reclaim, failures kept for retry, pause honoured.
+MediaSmith_Queue::clear();
+update_option( MediaSmith_Queue::STATUS, array(), false );
+delete_post_meta( $eid2, '_mediasmith_suggestion' );
+$a = MediaSmith_Queue::enqueue( array( $eid2 ), array( 'alt' ) );
+$b = MediaSmith_Queue::enqueue( array( $eid2 ), array( 'alt' ) );
+$check( 1 === $a && 0 === $b && 1 === count( MediaSmith_Queue::items() ), 'identical queue item is not queued twice' );
+$q = MediaSmith_Queue::items();
+$q[0]['claimed_at'] = time() - 10000; // A batch that died holding this item.
+update_option( MediaSmith_Queue::OPTION, $q, false );
+$n = MediaSmith_Queue::process( null, true );
+$check( 1 === $n && 0 === count( MediaSmith_Queue::items() ), 'stale claim is reclaimed and processed, not lost' );
+
+class MediaSmith_Smoke_Broken_Provider implements MediaSmith_Provider {
+	public function describe_image( $file, array $context ) {
+		return new WP_Error( 'mediasmith_api', 'boom' );
+	}
+	public function meta_description( $title, $text, array $context ) {
+		return new WP_Error( 'mediasmith_api', 'boom' );
+	}
+}
+delete_post_meta( $eid2, '_mediasmith_suggestion' );
+MediaSmith_AI::set_provider( new MediaSmith_Smoke_Broken_Provider() );
+MediaSmith_Queue::enqueue( array( $eid2 ), array( 'alt' ) );
+MediaSmith_Queue::process( null, true );
+$st = MediaSmith_Queue::status();
+$check( 0 === count( MediaSmith_Queue::items() ) && 1 === count( $st['failures'] ), 'failed item is recorded for retry' );
+MediaSmith_AI::set_provider( null );
+$check( 1 === MediaSmith_Queue::retry_failed() && 1 === count( MediaSmith_Queue::items() ), 'retry_failed re-queues the failure' );
+MediaSmith_Queue::process( null, true );
+$check( 0 === count( MediaSmith_Queue::items() ), 'retried item completes with a working provider' );
+
+MediaSmith_Queue::enqueue( array( $eid2 ), array( 'alt' ) );
+update_option( MediaSmith_Queue::STATUS, array_merge( MediaSmith_Queue::status(), array( 'paused_until' => time() + 600 ) ), false );
+$check( 0 === MediaSmith_Queue::process() && 1 === count( MediaSmith_Queue::items() ), 'paused queue does not run on cron' );
+$check( 1 === MediaSmith_Queue::process( null, true ), 'forced run overrides the pause' );
+update_option( MediaSmith_Queue::STATUS, array(), false );
+
+// An Editor cannot run a batch containing admin-only work.
+$ed2 = wp_create_user( 'ms_editor2_' . wp_rand( 1000, 9999 ), wp_generate_password(), 'ms-editor2@example.com' );
+( new WP_User( $ed2 ) )->set_role( 'editor' );
+MediaSmith_Queue::enqueue( array( $eid2 ), array( 'rename' ) );
+wp_set_current_user( $ed2 );
+$_POST['do']            = 'run';
+$_REQUEST['_wpnonce']   = wp_create_nonce( 'mediasmith_queue' );
+add_filter( 'wp_die_handler', $throw_die );
+$caught = '';
+try {
+	MediaSmith_Admin::handle_queue_control();
+} catch ( Exception $e ) {
+	$caught = $e->getMessage();
+}
+remove_filter( 'wp_die_handler', $throw_die );
+$check( 'die:403' === $caught && 1 === count( MediaSmith_Queue::items() ), 'editor cannot run a batch containing renames' );
+wp_set_current_user( $admin ? $admin[0]->ID : 1 );
+MediaSmith_Queue::clear();
+wp_delete_user( $ed2 );
+
 
 delete_option( 'smoke_test_widget_opt' );
 WP_CLI::log( $fails ? "$fails FAILED" : 'ALL PASSED' );

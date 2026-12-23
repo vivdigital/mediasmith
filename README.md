@@ -63,6 +63,7 @@ For medical, legal and other sites where photos may show patients or clients:
 - When it is on, **no image and no page content is sent to any API**.
 - Renames use a generic pattern, `{site}-{parent}-view-{n}` by default. Alt text uses a template, `Patient result, view {n}` by default.
 - Single images can be excluded from all MediaSmith processing with a checkbox on the media edit screen and in the media modal.
+- A filename-derived attachment slug and GUID follow the rename, log entries do not record the old name, and **Redirects** can be turned off so old URLs stop working instead of redirecting from a sensitive name.
 
 ![Privacy mode](docs/screenshots/06-privacy-mode.png)
 
@@ -107,7 +108,7 @@ wp mediasmith run --queue                 # same, through the background queue
 wp mediasmith log                         # recent changes with their undo IDs
 wp mediasmith undo 42                     # undo one change
 wp mediasmith undo --all                  # undo everything, newest first
-wp mediasmith queue [status|process|clear]
+wp mediasmith queue [status|process|clear|retry-failed]
 wp mediasmith recover [--dry-run] [--force]  # put back renames interrupted by a crash
 wp mediasmith consent [status|grant|revoke]  # consent to send images to xAI
 ```
