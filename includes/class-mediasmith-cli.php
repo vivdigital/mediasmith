@@ -343,7 +343,7 @@ class MediaSmith_CLI {
 	 * ## OPTIONS
 	 *
 	 * [<action>]
-	 * : status (default), process or clear.
+	 * : status (default), process, clear or retry-failed.
 	 *
 	 * [--limit=<n>]
 	 * : Items to process with `process`.
@@ -354,8 +354,11 @@ class MediaSmith_CLI {
 	public function queue( $args, $assoc ) {
 		$action = isset( $args[0] ) ? $args[0] : 'status';
 		if ( 'process' === $action ) {
-			$n = MediaSmith_Queue::process( isset( $assoc['limit'] ) ? absint( $assoc['limit'] ) : null );
+			$n = MediaSmith_Queue::process( isset( $assoc['limit'] ) ? absint( $assoc['limit'] ) : null, true );
 			WP_CLI::success( sprintf( 'Processed %d items.', $n ) );
+		} elseif ( 'retry-failed' === $action ) {
+			$n = MediaSmith_Queue::retry_failed();
+			WP_CLI::success( sprintf( 'Re-queued %d failed items.', $n ) );
 		} elseif ( 'clear' === $action ) {
 			MediaSmith_Queue::clear();
 			WP_CLI::success( 'Queue cleared.' );

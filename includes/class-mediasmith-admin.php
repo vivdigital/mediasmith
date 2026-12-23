@@ -313,7 +313,13 @@ class MediaSmith_Admin {
 		if ( 'mediasmith_rename' === $action && ! MediaSmith_Plugin::current_user_can() ) {
 			return $redirect;
 		}
-		$count = MediaSmith_Queue::enqueue( array_map( 'intval', (array) $ids ), $tasks[ $action ] );
+		$ids   = array_filter(
+			array_map( 'intval', (array) $ids ),
+			static function ( $id ) {
+				return current_user_can( 'edit_post', $id );
+			}
+		);
+		$count = MediaSmith_Queue::enqueue( $ids, $tasks[ $action ] );
 		/* translators: %d: number of items. */
 		self::flash( sprintf( _n( 'MediaSmith queued %d item. It runs in small background batches.', 'MediaSmith queued %d items. They run in small background batches.', $count, 'mediasmith' ), $count ) . ' <a href="' . esc_url( self::url( array( 'tab' => 'queue' ) ) ) . '">' . esc_html__( 'View progress', 'mediasmith' ) . '</a>' );
 		return $redirect;
@@ -365,6 +371,16 @@ class MediaSmith_Admin {
 			$scope = 'all';
 		} elseif ( 'all' === $scope ) {
 			$ids = self::query_ids( $filter, -1 );
+		}
+		if ( 'meta' !== $action ) {
+			$ids = array_values(
+				array_filter(
+					$ids,
+					static function ( $id ) {
+						return current_user_can( 'edit_post', $id );
+					}
+				)
+			);
 		}
 		if ( empty( $ids ) ) {
 			self::flash( __( 'Nothing to do: no matching items.', 'mediasmith' ), 'info' );
@@ -477,16 +493,29 @@ class MediaSmith_Admin {
 		}
 		check_admin_referer( 'mediasmith_queue' );
 		$do = isset( $_POST['do'] ) ? sanitize_key( wp_unslash( $_POST['do'] ) ) : '';
-		if ( 'clear' === $do && ! MediaSmith_Plugin::current_user_can() ) {
+		// Clearing, retrying failures, and running a batch that contains
+		// renames or meta descriptions are administrator actions: an Editor
+		// must not be able to trigger work only an administrator may queue.
+		if ( in_array( $do, array( 'clear', 'retry_failed', 'clear_failures' ), true ) && ! MediaSmith_Plugin::current_user_can() ) {
 			wp_die( esc_html__( 'You do not have permission to do that.', 'mediasmith' ), 403 );
+		}
+		if ( 'run' === $do && MediaSmith_Queue::has_admin_tasks() && ! MediaSmith_Plugin::current_user_can() ) {
+			wp_die( esc_html__( 'The queue contains renames or meta descriptions, which only administrators can run.', 'mediasmith' ), 403 );
 		}
 		if ( 'clear' === $do ) {
 			MediaSmith_Queue::clear();
 			self::flash( __( 'Queue cleared.', 'mediasmith' ) );
 		} elseif ( 'run' === $do ) {
-			$n = MediaSmith_Queue::process();
+			$n = MediaSmith_Queue::process( null, true );
 			/* translators: %d: number of items. */
 			self::flash( sprintf( __( 'Processed %d queued items.', 'mediasmith' ), $n ) );
+		} elseif ( 'retry_failed' === $do ) {
+			$n = MediaSmith_Queue::retry_failed();
+			/* translators: %d: number of items. */
+			self::flash( sprintf( __( 'Re-queued %d failed items.', 'mediasmith' ), $n ) );
+		} elseif ( 'clear_failures' === $do ) {
+			MediaSmith_Queue::clear_failures();
+			self::flash( __( 'Failed items list cleared.', 'mediasmith' ) );
 		}
 		wp_safe_redirect( self::url( array( 'tab' => 'queue' ) ) );
 		exit;
@@ -676,13 +705,22 @@ class MediaSmith_Admin {
 			/* translators: %s: error message. */
 			echo '<p class="description">' . esc_html( sprintf( __( 'Last error: %s', 'mediasmith' ), $status['last_error'] ) ) . '</p>';
 		}
-		if ( $items && $controls ) {
+		$has_failures = ! empty( $status['failures'] ) && is_array( $status['failures'] );
+		if ( $controls && ( $items || $has_failures ) ) {
 			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="mediasmith-inline">';
 			wp_nonce_field( 'mediasmith_queue' );
 			echo '<input type="hidden" name="action" value="mediasmith_queue" />';
-			echo '<button class="button" name="do" value="run">' . esc_html__( 'Run next batch now', 'mediasmith' ) . '</button> ';
+			if ( $items ) {
+				echo '<button class="button" name="do" value="run">' . esc_html__( 'Run next batch now', 'mediasmith' ) . '</button> ';
+			}
 			if ( MediaSmith_Plugin::current_user_can() ) {
-				echo '<button class="button" name="do" value="clear">' . esc_html__( 'Clear queue', 'mediasmith' ) . '</button>';
+				echo '<button class="button" name="do" value="clear">' . esc_html__( 'Clear queue', 'mediasmith' ) . '</button> ';
+				$failures = isset( $status['failures'] ) && is_array( $status['failures'] ) ? count( $status['failures'] ) : 0;
+				if ( $failures ) {
+					/* translators: %d: number of failed items. */
+					echo '<button class="button" name="do" value="retry_failed">' . esc_html( sprintf( __( 'Retry %d failed', 'mediasmith' ), $failures ) ) . '</button> ';
+					echo '<button class="button" name="do" value="clear_failures">' . esc_html__( 'Forget failures', 'mediasmith' ) . '</button>';
+				}
 			}
 			echo '</form>';
 		}
@@ -1119,7 +1157,9 @@ class MediaSmith_Admin {
 		echo '<p class="description">' . esc_html__( 'Use this on medical, legal or any site where photos may show patients or clients. You can also exclude single images from the media edit screen.', 'mediasmith' ) . '</p></td></tr>';
 		self::text_row( __( 'File name pattern', 'mediasmith' ), 'privacy_name', $s['privacy_name'], __( 'Tokens: {site}, {parent} (slug of the attached page), {n} (view number), {id}.', 'mediasmith' ) );
 		self::text_row( __( 'Alt text template', 'mediasmith' ), 'privacy_alt', $s['privacy_alt'], __( 'Token: {n}. Never include names.', 'mediasmith' ) );
-		echo '</table>';
+		echo '<tr><th scope="row">' . esc_html__( 'Redirects', 'mediasmith' ) . '</th><td>';
+		self::checkbox( 'privacy_no_redirects', $s['privacy_no_redirects'], __( 'In privacy mode, do not create redirects from old file URLs (old links will stop working instead of revealing the old name)', 'mediasmith' ) );
+		echo '</td></tr></table>';
 
 		$has_cf_token = '' !== MediaSmith_Purge::cloudflare_token();
 		$detected     = MediaSmith_Purge::detected();

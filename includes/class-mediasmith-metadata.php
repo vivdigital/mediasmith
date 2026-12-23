@@ -185,6 +185,23 @@ class MediaSmith_Metadata {
 		/* translators: %s: alt text. */
 		$summary = isset( $changes['alt'] ) ? sprintf( __( 'Alt text: %s', 'mediasmith' ), $changes['alt'][1] ) : __( 'Updated image details', 'mediasmith' );
 		$log_id  = MediaSmith_DB::add_log( $attachment_id, 'alt', $summary, array( 'changes' => $changes ) );
+		if ( ! $log_id ) {
+			// No undo record could be written: put the old values back
+			// rather than make a change that cannot be undone.
+			if ( isset( $changes['alt'] ) ) {
+				update_post_meta( $attachment_id, '_wp_attachment_image_alt', wp_slash( $changes['alt'][0] ) );
+			}
+			$rollback = array( 'ID' => $attachment_id );
+			foreach ( $map as $field => $col ) {
+				if ( isset( $changes[ $field ] ) ) {
+					$rollback[ $col ] = $changes[ $field ][0];
+				}
+			}
+			if ( count( $rollback ) > 1 ) {
+				wp_update_post( wp_slash( $rollback ) );
+			}
+			return new WP_Error( 'mediasmith_journal', __( 'Could not write the undo log, so nothing was changed.', 'mediasmith' ) );
+		}
 		do_action( 'mediasmith_metadata_updated', $attachment_id, 'alt', $log_id );
 		return $changes;
 	}
@@ -240,6 +257,14 @@ class MediaSmith_Metadata {
 					'new' => $new,
 				)
 			);
+			if ( ! $log_id ) {
+				if ( '' === $old ) {
+					delete_post_meta( $post_id, $key );
+				} else {
+					update_post_meta( $post_id, $key, wp_slash( $old ) );
+				}
+				return new WP_Error( 'mediasmith_journal', __( 'Could not write the undo log, so nothing was changed.', 'mediasmith' ) );
+			}
 			do_action( 'mediasmith_metadata_updated', $post_id, 'meta', $log_id );
 		}
 		return array( $old, $new );
@@ -260,6 +285,27 @@ class MediaSmith_Metadata {
 			return new WP_Error( 'mediasmith_reverted', __( 'This change was already undone.', 'mediasmith' ) );
 		}
 		$id = (int) $log->object_id;
+		// Never clobber a later hand edit: undo only when the current
+		// values are still the ones MediaSmith wrote.
+		if ( 'meta' === $log->action ) {
+			if ( (string) get_post_meta( $id, $log->data['key'], true ) !== (string) $log->data['new'] ) {
+				return new WP_Error( 'mediasmith_changed', __( 'The meta description was changed again after MediaSmith wrote it, so the undo was stopped. Edit it by hand if you still want the old text.', 'mediasmith' ) );
+			}
+		} else {
+			$post    = get_post( $id );
+			$current = array(
+				'alt'         => (string) get_post_meta( $id, '_wp_attachment_image_alt', true ),
+				'title'       => $post ? (string) $post->post_title : '',
+				'caption'     => $post ? (string) $post->post_excerpt : '',
+				'description' => $post ? (string) $post->post_content : '',
+			);
+			foreach ( (array) $log->data['changes'] as $field => $pair ) {
+				if ( isset( $current[ $field ] ) && $current[ $field ] !== (string) $pair[1] ) {
+					/* translators: %s: field name (alt, title, caption or description). */
+					return new WP_Error( 'mediasmith_changed', sprintf( __( 'The %s was changed again after MediaSmith wrote it, so the undo was stopped. Edit it by hand if you still want the old text.', 'mediasmith' ), $field ) );
+				}
+			}
+		}
 		if ( 'meta' === $log->action ) {
 			if ( '' === $log->data['old'] ) {
 				delete_post_meta( $id, $log->data['key'] );

@@ -117,17 +117,31 @@ class MediaSmith_Renamer {
 	 * @return bool
 	 */
 	private static function targets_free( $dir, array $map ) {
+		$seen = array();
 		foreach ( $map as $old => $new ) {
+			// Two renditions must never land on the same target name.
+			$key = strtolower( $new );
+			if ( isset( $seen[ $key ] ) && $seen[ $key ] !== $old ) {
+				return false;
+			}
+			$seen[ $key ] = $old;
 			if ( $old === $new ) {
 				continue;
 			}
-			// Same name differing only by case is fine (renaming our own file).
-			if ( strtolower( $old ) === strtolower( $new ) ) {
+			$target = path_join( $dir, $new );
+			if ( ! file_exists( $target ) ) {
 				continue;
 			}
-			if ( file_exists( path_join( $dir, $new ) ) ) {
-				return false;
+			// A case-only rename of our own file is fine: on a
+			// case-insensitive filesystem the target resolves back to the
+			// source. On a case-sensitive filesystem a different file that
+			// merely differs by case is a real collision and must not be
+			// overwritten.
+			$source = path_join( $dir, $old );
+			if ( strtolower( $old ) === strtolower( $new ) && file_exists( $source ) && realpath( $target ) === realpath( $source ) ) {
+				continue;
 			}
+			return false;
 		}
 		return true;
 	}
@@ -202,8 +216,9 @@ class MediaSmith_Renamer {
 			}
 		}
 
-		$stem = '';
-		$map  = array();
+		$stem  = '';
+		$map   = array();
+		$found = false;
 		for ( $i = 0; $i < 200; $i++ ) {
 			if ( $privacy ) {
 				$stem = MediaSmith_Filename::privacy_stem( $attachment_id, (string) MediaSmith_Settings::get( 'privacy_name' ), $n + $i );
@@ -214,8 +229,14 @@ class MediaSmith_Renamer {
 			}
 			$map = self::map( $info, $stem );
 			if ( self::targets_free( $info['dir'], $map ) ) {
+				$found = true;
 				break;
 			}
+		}
+		if ( ! $found ) {
+			// Never return a colliding map: renaming onto an existing file
+			// would overwrite it.
+			return new WP_Error( 'mediasmith_no_free_name', __( 'Every similar file name is already taken, so nothing was renamed.', 'mediasmith' ) );
 		}
 
 		$changed = array_filter(
@@ -250,6 +271,25 @@ class MediaSmith_Renamer {
 	 * @return array|WP_Error Plan plus log_id and references count.
 	 */
 	public static function rename( $attachment_id, $force = false ) {
+		$lock = MediaSmith_DB::acquire_lock( 'rename_' . (int) $attachment_id );
+		if ( '' === $lock ) {
+			return new WP_Error( 'mediasmith_busy', __( 'This image is already being renamed by another process. Try again in a moment.', 'mediasmith' ) );
+		}
+		try {
+			return self::rename_locked( $attachment_id, $force );
+		} finally {
+			MediaSmith_DB::release_lock( $lock );
+		}
+	}
+
+	/**
+	 * Rename while holding the per-attachment lock.
+	 *
+	 * @param int  $attachment_id Attachment.
+	 * @param bool $force         Rename even if the name looks fine.
+	 * @return array|WP_Error
+	 */
+	private static function rename_locked( $attachment_id, $force = false ) {
 		$plan = self::plan( $attachment_id, $force );
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
@@ -260,6 +300,11 @@ class MediaSmith_Renamer {
 		$safe          = self::check_files( $info, $map );
 		if ( is_wp_error( $safe ) ) {
 			return $safe;
+		}
+		// Re-check at move time, not just plan time: another process may have
+		// created a file with a target name since the plan was made.
+		if ( ! self::targets_free( $info['dir'], $map ) ) {
+			return new WP_Error( 'mediasmith_no_free_name', __( 'A file with the new name already exists, so nothing was renamed.', 'mediasmith' ) );
 		}
 
 		$old_attached = (string) get_post_meta( $attachment_id, '_wp_attached_file', true );
@@ -274,10 +319,44 @@ class MediaSmith_Renamer {
 			}
 		}
 		$old_title = (string) get_post_field( 'post_title', $attachment_id );
+		$old_slug  = (string) get_post_field( 'post_name', $attachment_id );
+		$old_guid  = (string) get_post_field( 'guid', $attachment_id );
+
+		// A slug WordPress derived from the old filename (the usual case)
+		// follows the file, so the attachment page URL cannot keep an old
+		// or sensitive name. A hand-written slug is left alone.
+		$new_slug  = null;
+		$old_stem  = pathinfo( $info['original'], PATHINFO_FILENAME );
+		$new_stem  = pathinfo( $map[ $info['original'] ], PATHINFO_FILENAME );
+		$slug_from = array( sanitize_title( $old_stem ), sanitize_title( $old_title ) );
+		if ( '' !== $old_slug && in_array( $old_slug, $slug_from, true ) && sanitize_title( $new_stem ) !== $old_slug ) {
+			$post     = get_post( $attachment_id );
+			$new_slug = wp_unique_post_slug( sanitize_title( $new_stem ), $attachment_id, $post ? $post->post_status : 'inherit', 'attachment', $post ? (int) $post->post_parent : 0 );
+		}
+		// The GUID usually embeds the original file URL; point it at the new
+		// file so the old name does not linger there either.
+		$new_guid = null;
+		if ( '' !== $old_guid ) {
+			$guid = $old_guid;
+			foreach ( $paths as $p ) {
+				$guid = str_replace( $p[0], $p[1], $guid );
+				$guid = str_replace( implode( '/', array_map( 'rawurlencode', explode( '/', $p[0] ) ) ), implode( '/', array_map( 'rawurlencode', explode( '/', $p[1] ) ) ), $guid );
+			}
+			if ( $guid !== $old_guid ) {
+				$new_guid = $guid;
+			}
+		}
+		$no_redirects = ! empty( $plan['privacy'] ) && (bool) MediaSmith_Settings::get( 'privacy_no_redirects' );
 
 		// 0. Journal first: if PHP dies mid-way, the pending entry lets us put everything back.
-		/* translators: 1: old file name, 2: new file name. */
-		$summary = sprintf( __( 'Renamed %1$s to %2$s', 'mediasmith' ), $info['original'], $map[ $info['original'] ] );
+		if ( ! empty( $plan['privacy'] ) ) {
+			// Do not write the old (possibly sensitive) name into the log.
+			/* translators: %s: new file name. */
+			$summary = sprintf( __( 'Renamed a file to %s (privacy mode)', 'mediasmith' ), $map[ $info['original'] ] );
+		} else {
+			/* translators: 1: old file name, 2: new file name. */
+			$summary = sprintf( __( 'Renamed %1$s to %2$s', 'mediasmith' ), $info['original'], $map[ $info['original'] ] );
+		}
 		$data    = array(
 			'dir_rel'      => $info['rel_dir'],
 			'map'          => $map,
@@ -290,6 +369,11 @@ class MediaSmith_Renamer {
 			'skipped'      => array(),
 			'old_title'    => null,
 			'title_before' => $old_title,
+			'old_slug'     => $old_slug,
+			'new_slug'     => $new_slug,
+			'old_guid'     => $old_guid,
+			'new_guid'     => $new_guid,
+			'no_redirects' => $no_redirects ? 1 : 0,
 		);
 		$log_id  = MediaSmith_DB::add_log( $attachment_id, 'rename', $summary, $data, 'pending' );
 		if ( ! $log_id ) {
@@ -358,21 +442,29 @@ class MediaSmith_Renamer {
 			} else {
 				$new_title = ucfirst( str_replace( '-', ' ', pathinfo( $map[ $info['original'] ], PATHINFO_FILENAME ) ) );
 			}
-			wp_update_post(
-				wp_slash(
-					array(
-						'ID'         => $attachment_id,
-						'post_title' => $new_title,
-					)
-				)
-			);
+		}
+		$postarr = array( 'ID' => $attachment_id );
+		if ( null !== $new_title ) {
+			$postarr['post_title'] = $new_title;
+		}
+		if ( null !== $new_slug ) {
+			$postarr['post_name'] = $new_slug;
+		}
+		if ( count( $postarr ) > 1 ) {
+			wp_update_post( wp_slash( $postarr ) );
+		}
+		if ( null !== $new_guid ) {
+			self::set_guid( $attachment_id, $new_guid );
 		}
 
 		// 4. Redirects, then finalise the journal.
-		MediaSmith_Redirects::add( $paths, $attachment_id, $log_id );
+		if ( ! $no_redirects ) {
+			MediaSmith_Redirects::add( $paths, $attachment_id, $log_id );
+		}
 		$data['touched']   = $refs['touched'];
 		$data['skipped']   = $refs['skipped'];
 		$data['old_title'] = null === $new_title ? null : $old_title;
+		$data['new_title'] = $new_title;
 		MediaSmith_DB::update_log( $log_id, $data, 'done' );
 
 		clean_post_cache( $attachment_id );
@@ -396,6 +488,75 @@ class MediaSmith_Renamer {
 	}
 
 	/**
+	 * Move renamed files back to their old names.
+	 *
+	 * @param string $dir          Folder.
+	 * @param array  $map          old => new basenames.
+	 * @param string $required_old Basename that must exist afterwards (the main file).
+	 * @param array  $problems     Filled with names that could not be moved back.
+	 * @return array old => new for files actually moved.
+	 */
+	private static function move_files_back( $dir, array $map, $required_old, array &$problems ) {
+		$done = array();
+		foreach ( $map as $old => $new ) {
+			if ( $old === $new ) {
+				continue;
+			}
+			$from = path_join( $dir, $new );
+			$to   = path_join( $dir, $old );
+			if ( file_exists( $from ) && file_exists( $to ) && realpath( $from ) !== realpath( $to ) ) {
+				$problems[] = $new;
+				continue;
+			}
+			if ( file_exists( $from ) ) {
+				if ( @rename( $from, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename
+					$done[ $old ] = $new;
+				} else {
+					$problems[] = $new;
+				}
+			} elseif ( $old === $required_old && ! file_exists( $to ) ) {
+				$problems[] = $new;
+			}
+			// A size that was missing on disk before the rename is missing
+			// under both names; that is not a problem.
+		}
+		return $done;
+	}
+
+	/**
+	 * Set the GUID directly: wp_update_post() deliberately keeps the
+	 * existing GUID on update, so it cannot be changed through it.
+	 *
+	 * @param int    $id   Attachment.
+	 * @param string $guid New GUID.
+	 */
+	private static function set_guid( $id, $guid ) {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->update( $wpdb->posts, array( 'guid' => $guid ), array( 'ID' => (int) $id ) );
+		clean_post_cache( (int) $id );
+	}
+
+	/**
+	 * Restore slug and GUID recorded in a journal entry, when they still
+	 * hold the values the rename set (a later hand edit wins).
+	 *
+	 * @param int   $id   Attachment.
+	 * @param array $data Journal data.
+	 * @return array Post fields to update (may be empty).
+	 */
+	private static function slug_guid_restore( $id, array $data ) {
+		$fields = array();
+		if ( ! empty( $data['new_slug'] ) && isset( $data['old_slug'] ) && (string) get_post_field( 'post_name', $id ) === (string) $data['new_slug'] ) {
+			$fields['post_name'] = (string) $data['old_slug'];
+		}
+		if ( ! empty( $data['new_guid'] ) && isset( $data['old_guid'] ) && (string) get_post_field( 'guid', $id ) === (string) $data['new_guid'] ) {
+			self::set_guid( $id, (string) $data['old_guid'] );
+		}
+		return $fields;
+	}
+
+	/**
 	 * Put back a rename that was interrupted (PHP fatal, timeout, server restart).
 	 *
 	 * Files are moved back, attachment records restored, every reference to the
@@ -405,6 +566,28 @@ class MediaSmith_Renamer {
 	 * @return true|WP_Error
 	 */
 	public static function recover( $log_id ) {
+		$log = MediaSmith_DB::get_log( $log_id );
+		if ( ! $log || 'rename' !== $log->action || 'pending' !== $log->status ) {
+			return new WP_Error( 'mediasmith_no_log', __( 'No interrupted rename with that ID.', 'mediasmith' ) );
+		}
+		$lock = MediaSmith_DB::acquire_lock( 'rename_' . (int) $log->object_id );
+		if ( '' === $lock ) {
+			return new WP_Error( 'mediasmith_busy', __( 'This image is already being renamed by another process. Try again in a moment.', 'mediasmith' ) );
+		}
+		try {
+			return self::recover_locked( $log_id );
+		} finally {
+			MediaSmith_DB::release_lock( $lock );
+		}
+	}
+
+	/**
+	 * Recover while holding the per-attachment lock.
+	 *
+	 * @param int $log_id Pending journal entry.
+	 * @return true|WP_Error
+	 */
+	private static function recover_locked( $log_id ) {
 		$log = MediaSmith_DB::get_log( $log_id );
 		if ( ! $log || 'rename' !== $log->action || 'pending' !== $log->status ) {
 			return new WP_Error( 'mediasmith_no_log', __( 'No interrupted rename with that ID.', 'mediasmith' ) );
@@ -419,17 +602,12 @@ class MediaSmith_Renamer {
 		}
 
 		$problems = array();
-		foreach ( (array) $data['map'] as $old => $new ) {
-			if ( $old === $new ) {
-				continue;
-			}
-			$from = path_join( $dir, $new );
-			$to   = path_join( $dir, $old );
-			if ( file_exists( $from ) && ( ! file_exists( $to ) || strtolower( $old ) === strtolower( $new ) ) ) {
-				if ( ! @rename( $from, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename
-					$problems[] = $new;
-				}
-			}
+		self::move_files_back( $dir, (array) $data['map'], basename( (string) $data['old_attached'] ), $problems );
+		if ( $problems ) {
+			// Leave the journal pending so recovery can be retried once the
+			// blocking file is dealt with; do not touch records yet.
+			/* translators: %s: file names. */
+			return new WP_Error( 'mediasmith_partial', sprintf( __( 'These files could not be moved back, so recovery is still pending: %s', 'mediasmith' ), implode( ', ', $problems ) ) );
 		}
 
 		update_post_meta( $id, '_wp_attached_file', $data['old_attached'] );
@@ -454,25 +632,18 @@ class MediaSmith_Renamer {
 			$suggestion['file'] = basename( (string) $data['old_attached'] );
 			update_post_meta( $id, '_mediasmith_suggestion', $suggestion );
 		}
+		$postarr = array_merge( array( 'ID' => $id ), self::slug_guid_restore( $id, $data ) );
 		if ( isset( $data['title_before'] ) && (string) get_post_field( 'post_title', $id ) !== (string) $data['title_before'] ) {
-			wp_update_post(
-				wp_slash(
-					array(
-						'ID'         => $id,
-						'post_title' => (string) $data['title_before'],
-					)
-				)
-			);
+			$postarr['post_title'] = (string) $data['title_before'];
+		}
+		if ( count( $postarr ) > 1 ) {
+			wp_update_post( wp_slash( $postarr ) );
 		}
 
 		MediaSmith_DB::update_log( $log_id, null, 'recovered' );
 		MediaSmith_DB::mark_reverted( $log_id );
 		clean_post_cache( $id );
 		do_action( 'mediasmith_rename_reverted', $id, $log_id );
-		if ( $problems ) {
-			/* translators: %s: file names. */
-			return new WP_Error( 'mediasmith_partial', sprintf( __( 'Recovered, but these files could not be moved back: %s', 'mediasmith' ), implode( ', ', $problems ) ) );
-		}
 		return true;
 	}
 
@@ -509,11 +680,33 @@ class MediaSmith_Renamer {
 		if ( ! $log || 'rename' !== $log->action ) {
 			return new WP_Error( 'mediasmith_no_log', __( 'Undo entry not found.', 'mediasmith' ) );
 		}
+		$lock = MediaSmith_DB::acquire_lock( 'rename_' . (int) $log->object_id );
+		if ( '' === $lock ) {
+			return new WP_Error( 'mediasmith_busy', __( 'This image is already being renamed by another process. Try again in a moment.', 'mediasmith' ) );
+		}
+		try {
+			return self::revert_locked( $log_id );
+		} finally {
+			MediaSmith_DB::release_lock( $lock );
+		}
+	}
+
+	/**
+	 * Undo while holding the per-attachment lock.
+	 *
+	 * @param int $log_id Log entry.
+	 * @return true|WP_Error
+	 */
+	private static function revert_locked( $log_id ) {
+		$log = MediaSmith_DB::get_log( $log_id );
+		if ( ! $log || 'rename' !== $log->action ) {
+			return new WP_Error( 'mediasmith_no_log', __( 'Undo entry not found.', 'mediasmith' ) );
+		}
 		if ( (int) $log->reverted ) {
 			return new WP_Error( 'mediasmith_reverted', __( 'This change was already undone.', 'mediasmith' ) );
 		}
 		if ( 'pending' === $log->status ) {
-			return self::recover( $log_id );
+			return self::recover_locked( $log_id );
 		}
 		$id   = (int) $log->object_id;
 		$data = $log->data;
@@ -528,15 +721,21 @@ class MediaSmith_Renamer {
 		}
 
 		foreach ( $data['map'] as $old => $new ) {
-			if ( $old !== $new && strtolower( $old ) !== strtolower( $new ) && file_exists( path_join( $dir, $old ) ) ) {
+			if ( $old !== $new && file_exists( path_join( $dir, $old ) ) && file_exists( path_join( $dir, $new ) ) && realpath( path_join( $dir, $old ) ) !== realpath( path_join( $dir, $new ) ) ) {
 				/* translators: %s: file name. */
 				return new WP_Error( 'mediasmith_conflict', sprintf( __( 'A file named %s exists again, so the undo was stopped.', 'mediasmith' ), $old ) );
 			}
 		}
-		foreach ( $data['map'] as $old => $new ) {
-			if ( $old !== $new && file_exists( path_join( $dir, $new ) ) ) {
-				@rename( path_join( $dir, $new ), path_join( $dir, $old ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename
+		$problems = array();
+		$moved    = self::move_files_back( $dir, (array) $data['map'], basename( (string) $data['old_attached'] ), $problems );
+		if ( $problems ) {
+			// Put back anything already moved and leave the entry un-undone,
+			// so the undo can be retried instead of half-applied.
+			foreach ( $moved as $old => $new ) {
+				@rename( path_join( $dir, $old ), path_join( $dir, $new ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename
 			}
+			/* translators: %s: file names. */
+			return new WP_Error( 'mediasmith_partial', sprintf( __( 'These files could not be moved back, so the undo was stopped: %s', 'mediasmith' ), implode( ', ', $problems ) ) );
 		}
 
 		update_post_meta( $id, '_wp_attached_file', $data['old_attached'] );
@@ -560,15 +759,15 @@ class MediaSmith_Renamer {
 			update_post_meta( $id, '_mediasmith_suggestion', $suggestion );
 		}
 
-		if ( isset( $data['old_title'] ) && null !== $data['old_title'] ) {
-			wp_update_post(
-				wp_slash(
-					array(
-						'ID'         => $id,
-						'post_title' => $data['old_title'],
-					)
-				)
-			);
+		$postarr = array_merge( array( 'ID' => $id ), self::slug_guid_restore( $id, (array) $data ) );
+		// Restore the old title only when it still holds the value the
+		// rename set; a later hand edit wins. (Entries from before
+		// new_title was recorded restore unconditionally, as before.)
+		if ( isset( $data['old_title'] ) && null !== $data['old_title'] && ( ! isset( $data['new_title'] ) || null === $data['new_title'] || (string) get_post_field( 'post_title', $id ) === (string) $data['new_title'] ) ) {
+			$postarr['post_title'] = $data['old_title'];
+		}
+		if ( count( $postarr ) > 1 ) {
+			wp_update_post( wp_slash( $postarr ) );
 		}
 
 		MediaSmith_DB::mark_reverted( $log_id );

@@ -228,6 +228,43 @@ class MediaSmith_DB {
 	}
 
 	/**
+	 * Take a MySQL advisory lock (released automatically if PHP dies and the
+	 * database connection closes). Falls back to no locking on database
+	 * engines without GET_LOCK (for example the SQLite plugin), so the
+	 * plugin keeps working there, just without this protection.
+	 *
+	 * @param string $name    Lock name (scoped to this site).
+	 * @param int    $timeout Seconds to wait for the lock.
+	 * @return string Lock handle, or '' when another process holds it.
+	 */
+	public static function acquire_lock( $name, $timeout = 0 ) {
+		global $wpdb;
+		$lock = 'mediasmith_' . substr( md5( get_current_blog_id() . '|' . $name ), 0, 40 );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, max( 0, (int) $timeout ) ) );
+		if ( '1' === (string) $got ) {
+			return $lock;
+		}
+		if ( null === $got && '' !== (string) $wpdb->last_error ) {
+			return 'unsupported';
+		}
+		return '';
+	}
+
+	/**
+	 * Release a lock from acquire_lock().
+	 *
+	 * @param string $lock Lock handle.
+	 */
+	public static function release_lock( $lock ) {
+		global $wpdb;
+		if ( $lock && 'unsupported' !== $lock ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+	}
+
+	/**
 	 * Latest non-reverted log for an object and action.
 	 *
 	 * @param int    $object_id Object ID.
